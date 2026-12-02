@@ -59,6 +59,29 @@ function renderXp() {
   $("xpText").textContent = `${xp} / ${hi} XP`;
   $("totalStudy").textContent = `${mins >= 60 ? `${Math.floor(mins / 60)} hr ${mins % 60} min` : `${mins} min`} studied in total`;
 }
+function dayKey(d = new Date()) { return d.toLocaleDateString("en-CA"); }
+function renderStats() {
+  const days = store.get("fg_days", {}), goal = store.get("fg_goal", 120);
+  const st = store.get("fg_stats", { sessions: 0, perfect: 0, goalDays: 0 }), prog = store.get("fg_progress", { xp: 0, mins: 0 });
+  const today = days[dayKey()] || 0;
+  $("goalNum").textContent = today; $("goalText").textContent = `Goal ${goal} min`;
+  $("goalRing").style.setProperty("--p", Math.min(100, (today / goal) * 100));
+  let streak = 0; const d = new Date();
+  if (!days[dayKey(d)]) d.setDate(d.getDate() - 1);
+  while (days[dayKey(d)] > 0) { streak++; d.setDate(d.getDate() - 1); }
+  $("streak").textContent = `🔥 ${streak} day streak`;
+  const arr = [];
+  for (let i = 6; i >= 0; i--) { const x = new Date(); x.setDate(x.getDate() - i); arr.push({ v: days[dayKey(x)] || 0, l: x.toLocaleDateString("en", { weekday: "narrow" }), t: i === 0 }); }
+  const mx = Math.max(goal, ...arr.map((a) => a.v));
+  $("week").innerHTML = arr.map((a) => `<div class="${a.t ? "t" : ""}"><b><i style="height:${Math.max(5, (a.v / mx) * 100)}%"></i></b><small>${a.l}</small></div>`).join("");
+  const lv = levelOf(prog.xp);
+  const B = [["🌱", "First step", st.sessions >= 1], ["⏱️", "1 hour", prog.mins >= 60], ["🔥", "3-day streak", streak >= 3], ["💎", "Flawless", st.perfect >= 1], ["🏆", "Goal hit", st.goalDays >= 1], ["🎓", "Level 3", lv >= 3]];
+  $("badges").innerHTML = B.map(([i, n, on]) => `<span class="${on ? "on" : ""}">${i}<small>${n}</small></span>`).join("");
+}
+const setGoal = (delta) => { store.set("fg_goal", Math.min(720, Math.max(30, store.get("fg_goal", 120) + delta))); renderStats(); };
+$("goalPlus").addEventListener("click", () => setGoal(30));
+$("goalMinus").addEventListener("click", () => setGoal(-30));
+
 function setTheme(t) {
   document.documentElement.dataset.theme = t;
   document.querySelectorAll("#themes button").forEach((b) => b.classList.toggle("on", b.dataset.t === t));
@@ -66,7 +89,7 @@ function setTheme(t) {
 }
 $("themes").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) setTheme(b.dataset.t); });
 setTheme(store.get("fg_theme", "aurora"));
-renderXp();
+renderXp(); renderStats();
 
 // ===== Duration =====
 $("durations").addEventListener("click", (e) => {
@@ -94,11 +117,6 @@ function silence() { queue = []; busy = false; player.pause(); try { player.curr
 function playSound(key, urgent) {
   if (urgent) { queue = []; busy = false; player.pause(); queue.push(key); playNext(); return; }
   if (queue.length < 4) { queue.push(key); playNext(); }
-}
-for (const key of Object.keys(SOUNDS)) {
-  const b = document.createElement("button"); b.type = "button"; b.textContent = LABELS[key];
-  b.addEventListener("click", () => { queue = []; busy = false; playSound(key); });
-  $("soundTests").appendChild(b);
 }
 
 // ===== Beep alarm (eyes closed) =====
@@ -194,7 +212,7 @@ function drawLoop() {
     for (const k of ["x", "y", "w", "h"]) b[k] += (tg[k] - b[k]) * 0.75;
   } else if (s.box && now - (s.boxAt || 0) > 250) { s.box = null; s.pct = null; }
 
-  $("statusPill").hidden = !!s.box;
+  $("statusPill").hidden = false;
   const b = s.box;
   if (b) {
     const warn = $("statusPill").classList.contains("warn"), col = warn ? "#ff6b5e" : s.accent;
@@ -211,9 +229,7 @@ function drawLoop() {
       ctx.fillStyle = "#fff"; ctx.fillText(text, px + fs / 2, py + lh / 2 + 1);
       return pw;
     };
-    pill(s.pct ? `${s.pct}%` : "Face", x, Math.max(4, y - lh - lw * 2), "rgba(255,255,255,0.22)");           // percent: top-left
-    const st = $("status").textContent, sw = ctx.measureText(st).width + fs;                                 // situation: bottom-right
-    pill(st, Math.max(4, x + w - sw), Math.min(H - lh - 4, y + h + lw * 2), warn ? "rgba(255,90,80,0.55)" : "rgba(255,255,255,0.22)");
+    pill(s.pct ? `${s.pct}%` : "Face", x, Math.max(4, y - lh - lw * 2), "rgba(255,255,255,0.22)");  // percent: top-left
   }
   v.requestVideoFrameCallback ? v.requestVideoFrameCallback(drawLoop) : requestAnimationFrame(drawLoop);
 }
@@ -280,7 +296,6 @@ function handleHands(now, video) {
 }
 
 function onAbsent(now) {
-  if (s.faceSeenAt && now - s.faceSeenAt < 500) return;   // detector still sees a face: brief dropout
   s.target = null; setStatus("Face not visible", true);
   s.eyesSince = null; s.okSince = null; s.holds = {}; s.fired = {};
   s.absentSince ??= now;
@@ -461,7 +476,12 @@ function endSession(completed) {
   $("sumAlarms").textContent = s.distractions; $("sumXp").textContent = `+${gained} XP`;
   const up = levelOf(prog.xp) > before; $("levelUp").hidden = !up;
   if (up) $("levelUp").textContent = `Level up! You are now Lv ${levelOf(prog.xp)}.`;
-  renderXp(); s = null;
+  const days = store.get("fg_days", {}), k = dayKey(), st = store.get("fg_stats", { sessions: 0, perfect: 0, goalDays: 0 });
+  days[k] = (days[k] || 0) + focusMin; store.set("fg_days", days);
+  st.sessions++; if (completed && s.distractions === 0) st.perfect++;
+  if (days[k] >= store.get("fg_goal", 120) && st.lastGoal !== k) { st.goalDays++; st.lastGoal = k; }
+  store.set("fg_stats", st);
+  renderXp(); renderStats(); s = null;
   $("session").hidden = true; $("debug").hidden = true; show("summary");
   if (completed) playSound("proud");
 }
