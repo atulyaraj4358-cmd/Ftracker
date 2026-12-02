@@ -170,3 +170,25 @@ details summary { cursor: pointer; font-weight: 600; }
 @keyframes fadeUp { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: none; } }
 @keyframes fill { to { width: 100%; } }
 @media (prefers-reduced-motion: reduce) { .logo, .logo b, .splash-rings i, #splash p, .splash-bar, .splash-bar span { animation: none; opacity: 1; } .splash-bar span { width: 100%; } }
+
+/* Stats */
+.goal { display: flex; gap: 18px; align-items: center; }
+.ring { --p: 0; position: relative; width: 104px; height: 104px; flex: none; border-radius: 50%; display: grid; place-content: center; text-align: center;
+  background: conic-gradient(var(--b) calc(var(--p) * 1%), rgba(255,255,255,0.14) 0); box-shadow: 0 0 24px color-mix(in srgb, var(--b) 35%, transparent); transition: background 0.6s; }
+.ring::before { content: ""; position: absolute; inset: 9px; border-radius: 50%; background: rgba(10,10,30,0.55); }
+.ring b, .ring small { position: relative; }
+.ring b { font-size: 1.8rem; line-height: 1; }
+.ring small { color: var(--muted); }
+.goal-info { display: grid; gap: 8px; }
+.goal-btns { display: flex; gap: 8px; }
+.goal-btns button { font: inherit; color: var(--text); background: var(--glass); border: 1px solid var(--edge); border-radius: 10px; padding: 5px 14px; cursor: pointer; }
+.week { display: flex; gap: 8px; height: 96px; margin: 18px 0 14px; }
+.week div { flex: 1; display: grid; grid-template-rows: 1fr auto; justify-items: center; gap: 4px; }
+.week b { display: flex; align-items: flex-end; width: 100%; }
+.week i { display: block; width: 100%; border-radius: 8px; background: linear-gradient(180deg, var(--b), var(--a)); opacity: 0.55; }
+.week .t i { opacity: 1; box-shadow: 0 0 14px var(--b); }
+.week small { color: var(--muted); }
+.badges { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.badges span { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 10px 4px; border-radius: 14px; border: 1px solid var(--edge); background: var(--glass); filter: grayscale(1); opacity: 0.45; font-size: 1.4rem; }
+.badges span.on { filter: none; opacity: 1; box-shadow: inset 0 1px 0 rgba(255,255,255,0.4); }
+.badges small { font-size: 0.7rem; color: var(--text); }
