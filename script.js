@@ -1,9 +1,9 @@
 // ===== Settings (tune detection here) =====
 const CONFIG = {
-  checksPerSecond: 8, calibFrames: 24, smooth: 0.5,
+  checksPerSecond: 12, calibFrames: 36, holdGraceMs: 350, smooth: 0.5,
   eyesClosedSeconds: 2, blinkDelta: 0.5, recoverSeconds: 2,
   away2MinSeconds: 120, away30MinSeconds: 1800,
-  hideAfterSec: 0.5,   // face covered/hidden for this long -> sound right away
+  hideAfterSec: 0.6,   // face covered/hidden for this long -> sound right away
   talkTransitions: 8, talkWindowSec: 6, jawOpen: 0.12, jawClose: 0.05,
   laughSmile: 0.35, laughJaw: 0.2, laughSec: 0.6,
   smileLong: 0.3, smileLongSec: 8, zoneOutSec: 15, lookUpDelta: 0.25,
@@ -17,7 +17,7 @@ const CONFIG = {
 const SOUNDS = {
   away30: "sounds/away30.mp3", hide: "sounds/hide.mp3", talking: "sounds/talking.mp3",
   away2: "sounds/away2.mp3", laugh: "sounds/laugh.mp3", hourly: "sounds/hourly.mp3",
-  lookaround: ["sounds/lookaround.mp3", "sounds/america.mp3"],
+  lookaround: ["sounds/america.mp3", "sounds/talking.mp3"],
   phone: "sounds/zoneout.mp3",
   zoneout: ["sounds/zoneout.mp3", "sounds/depression.mp3", "sounds/lekin.mp3"],
   distracted: "sounds/phone.mp3",
@@ -129,7 +129,7 @@ async function loadModels() {
   const face = make(mod.FaceLandmarker, FACE_MODEL, { numFaces: 1, outputFaceBlendshapes: true, minFaceDetectionConfidence: 0.65, minFacePresenceConfidence: 0.65, minTrackingConfidence: 0.65 });
   try { landmarker = await face("GPU"); } catch { landmarker = await face("CPU"); }
   loadStep("Loading face detector…", 68);
-  try { faceDet = await make(mod.FaceDetector, DET_MODEL, { minDetectionConfidence: 0.5 })("CPU"); } catch { faceDet = null; }
+  try { faceDet = await make(mod.FaceDetector, DET_MODEL, { minDetectionConfidence: 0.5 })("GPU"); } catch { try { faceDet = await make(mod.FaceDetector, DET_MODEL, { minDetectionConfidence: 0.5 })("CPU"); } catch { faceDet = null; } }
   loadStep("Loading phone & hand detection…", 82);
   try { objDet = await make(mod.ObjectDetector, OBJ_MODEL, { scoreThreshold: CONFIG.phoneScore, categoryAllowlist: ["cell phone"] })("CPU"); } catch { objDet = null; }
   try { handDet = await make(mod.HandLandmarker, HAND_MODEL, { numHands: 2 })("CPU"); } catch { handDet = null; }
@@ -169,33 +169,53 @@ function renderHud() {
   $("hXpText").textContent = `${xp} / ${hi} XP`;
 }
 
-// Face box + confidence overlay
+// Face box: runs on every camera frame so it follows you without lag
 function drawLoop() {
   if (!s) return;
   const v = $("video"), c = $("overlay");
   if (v.videoWidth && c.width !== v.videoWidth) { c.width = v.videoWidth; c.height = v.videoHeight; }
-  const W = c.width, H = c.height, ctx = c.getContext("2d");
+  const W = c.width, H = c.height, ctx = c.getContext("2d"), now = performance.now();
   ctx.clearRect(0, 0, W, H);
-  const t = s.target;
-  if (t) {
-    const b = (s.box ??= { ...t });
-    for (const q of ["x0", "y0", "x1", "y1"]) b[q] += (t[q] - b[q]) * 0.35;
-    const px = (b.x1 - b.x0) * 0.1, py = (b.y1 - b.y0) * 0.12;
-    const x = (1 - (b.x1 + px)) * W, y = (b.y0 - py) * H, w = (b.x1 - b.x0 + 2 * px) * W, h = (b.y1 - b.y0 + 2 * py) * H;
-    const col = s.alarmOn ? "#ff6b5e" : s.accent, lw = Math.max(2, W / 240);
+
+  let tg = null;
+  if (faceDet && v.readyState >= 2) {
+    try {
+      const d = faceDet.detectForVideo(v, now).detections[0], sc = d?.categories?.[0]?.score ?? 0;
+      if (d && sc >= 0.5) {
+        const bb = d.boundingBox; tg = { x: bb.originX, y: bb.originY, w: bb.width, h: bb.height };
+        s.pct = Math.round(sc * 100); if (sc >= 0.6) s.faceSeenAt = now;
+      }
+    } catch {}
+  } else if (!faceDet && s.target) {
+    const q = s.target; tg = { x: q.x0 * W, y: q.y0 * H, w: (q.x1 - q.x0) * W, h: (q.y1 - q.y0) * H };
+  }
+  if (tg) {
+    const b = (s.box ??= { ...tg }); s.boxAt = now;
+    for (const k of ["x", "y", "w", "h"]) b[k] += (tg[k] - b[k]) * 0.75;
+  } else if (s.box && now - (s.boxAt || 0) > 250) { s.box = null; s.pct = null; }
+
+  $("statusPill").hidden = !!s.box;
+  const b = s.box;
+  if (b) {
+    const warn = $("statusPill").classList.contains("warn"), col = warn ? "#ff6b5e" : s.accent;
+    const pad = b.w * 0.08, x = W - (b.x + b.w) - pad, y = b.y - pad * 1.4, w = b.w + pad * 2, h = b.h + pad * 2.4;
+    const lw = Math.max(2, W / 240), fs = Math.round(W / 26), lh = fs * 1.7;
     const rr = (X, Y, A, B, R) => { ctx.beginPath(); ctx.roundRect ? ctx.roundRect(X, Y, A, B, R) : ctx.rect(X, Y, A, B); };
     ctx.lineWidth = lw; ctx.strokeStyle = col; ctx.shadowColor = col; ctx.shadowBlur = lw * 6;
-    rr(x, y, w, h, w * 0.12); ctx.stroke();
-    ctx.shadowBlur = 0;
-    const label = s.pct ? `${s.pct}%` : "Face", fs = Math.round(W / 24);
-    ctx.font = `700 ${fs}px "Bricolage Grotesque", system-ui, sans-serif`;
-    const lw2 = ctx.measureText(label).width + fs, lh = fs * 1.6, ly = Math.max(4, y - lh - lw * 2);
-    rr(x, ly, lw2, lh, lh / 2);
-    ctx.fillStyle = "rgba(255,255,255,0.22)"; ctx.fill();
-    ctx.lineWidth = 1.5; ctx.strokeStyle = "rgba(255,255,255,0.6)"; ctx.stroke();
-    ctx.fillStyle = "#fff"; ctx.textBaseline = "middle"; ctx.fillText(label, x + fs / 2, ly + lh / 2 + 1);
-  } else s.box = null;
-  requestAnimationFrame(drawLoop);
+    rr(x, y, w, h, w * 0.12); ctx.stroke(); ctx.shadowBlur = 0;
+    ctx.font = `700 ${fs}px "Bricolage Grotesque", system-ui, sans-serif`; ctx.textBaseline = "middle";
+    const pill = (text, px, py, fill) => {
+      const pw = ctx.measureText(text).width + fs;
+      rr(px, py, pw, lh, lh / 2); ctx.fillStyle = fill; ctx.fill();
+      ctx.lineWidth = 1.5; ctx.strokeStyle = "rgba(255,255,255,0.6)"; ctx.stroke();
+      ctx.fillStyle = "#fff"; ctx.fillText(text, px + fs / 2, py + lh / 2 + 1);
+      return pw;
+    };
+    pill(s.pct ? `${s.pct}%` : "Face", x, Math.max(4, y - lh - lw * 2), "rgba(255,255,255,0.22)");           // percent: top-left
+    const st = $("status").textContent, sw = ctx.measureText(st).width + fs;                                 // situation: bottom-right
+    pill(st, Math.max(4, x + w - sw), Math.min(H - lh - 4, y + h + lw * 2), warn ? "rgba(255,90,80,0.55)" : "rgba(255,255,255,0.22)");
+  }
+  v.requestVideoFrameCallback ? v.requestVideoFrameCallback(drawLoop) : requestAnimationFrame(drawLoop);
 }
 
 function fire(key) {
@@ -211,9 +231,10 @@ function fire(key) {
 }
 // true once when cond stays true for `sec` seconds
 function hold(key, cond, sec, now) {
-  if (!cond) { delete s.holds[key]; delete s.fired[key]; return false; }
-  s.holds[key] ??= now;
-  if (!s.fired[key] && now - s.holds[key] >= sec * 1000) { s.fired[key] = true; return true; }
+  if (cond) { s.holds[key] ??= now; s.lastTrue[key] = now; }
+  else if (s.holds[key] !== undefined && now - s.lastTrue[key] > CONFIG.holdGraceMs) { delete s.holds[key]; delete s.fired[key]; }
+  if (!cond || s.holds[key] === undefined || s.fired[key]) return false;
+  if (now - s.holds[key] >= sec * 1000) { s.fired[key] = true; return true; }
   return false;
 }
 
@@ -235,9 +256,6 @@ function check() {
     if (s.phoneSince && now - s.phoneSince >= CONFIG.phoneSeenMs) fire("phone");
   }
 
-  if (faceDet && ++s.fd % 2 === 0) {
-    try { const sc = faceDet.detectForVideo(video, now).detections[0]?.categories?.[0]?.score; s.pct = sc ? Math.round(sc * 100) : null; } catch {}
-  }
   const res = landmarker.detectForVideo(video, now);
   if (!res.faceLandmarks || !res.faceLandmarks.length) return onAbsent(now);
   onPresent(now, res);
@@ -262,7 +280,8 @@ function handleHands(now, video) {
 }
 
 function onAbsent(now) {
-  s.target = null; s.pct = null; setStatus("Face not visible", true);
+  if (s.faceSeenAt && now - s.faceSeenAt < 500) return;   // detector still sees a face: brief dropout
+  s.target = null; setStatus("Face not visible", true);
   s.eyesSince = null; s.okSince = null; s.holds = {}; s.fired = {};
   s.absentSince ??= now;
   const secs = (now - s.absentSince) / 1000;
@@ -347,8 +366,8 @@ function onPresent(now, res) {
   if (s.lookT.length >= CONFIG.lookAroundMoves) { s.lookT = []; fire("lookaround"); }
 
   // Staring down at a screen without moving
-  s.hist.push({ y: d.yaw, p: d.pitch, g: d.gazeX }); if (s.hist.length > 32) s.hist.shift();
-  const calm = s.hist.length >= 32 && variance(s.hist.map((a) => a.y)) < CONFIG.stillVar && variance(s.hist.map((a) => a.p)) < CONFIG.stillVar && variance(s.hist.map((a) => a.g)) < CONFIG.gazeVar;
+  s.hist.push({ y: d.yaw, p: d.pitch, g: d.gazeX }); if (s.hist.length > Math.round(CONFIG.checksPerSecond * 4)) s.hist.shift();
+  const calm = s.hist.length >= Math.round(CONFIG.checksPerSecond * 4) && variance(s.hist.map((a) => a.y)) < CONFIG.stillVar && variance(s.hist.map((a) => a.p)) < CONFIG.stillVar && variance(s.hist.map((a) => a.g)) < CONFIG.gazeVar;
   if (hold("screen", d.pitch > CONFIG.screenPitch && d.lookDown > CONFIG.screenEyeDown && calm, CONFIG.screenSec, now)) fire("screen");
 
   // Turned away for a long time
@@ -411,7 +430,7 @@ async function startSession() {
 
   const totalMs = selectedMin * 60000;
   s = { totalMs, endAt: Date.now() + totalMs, alarmOn: false, alarmSince: 0, alarmMs: 0, eyesSince: null, okSince: null,
-    absentSince: null, a2: false, a30: false, hides: [], holds: {}, fired: {}, lastFire: {},
+    absentSince: null, a2: false, a30: false, hides: [], holds: {}, fired: {}, lastTrue: {}, lastFire: {},
     hist: [], hf: 0, firstSeen: false, lastLv: levelOf(store.get("fg_progress", { xp: 0, mins: 0 }).xp),
     target: null, box: null, pct: null, fd: 0, baseProg: store.get("fg_progress", { xp: 0, mins: 0 }),
     accent: getComputedStyle(document.documentElement).getPropertyValue("--b").trim() || "#35c4ff",
@@ -450,3 +469,11 @@ function endSession(completed) {
 $("startBtn").addEventListener("click", startSession);
 $("stopBtn").addEventListener("click", () => endSession(false));
 $("againBtn").addEventListener("click", () => { silence(); show("setup"); });
+
+// ===== Splash =====
+(() => {
+  const sp = $("splash"); if (!sp) return;
+  const done = () => { sp.classList.add("hide"); setTimeout(() => sp.remove(), 700); };
+  const timer = setTimeout(done, 2800);
+  sp.addEventListener("click", () => { clearTimeout(timer); done(); });
+})();
