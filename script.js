@@ -1,175 +1,146 @@
-// ===== Settings: yahan se sensitivity badal sakte ho =====
+// ===== Settings (tune detection here) =====
 const CONFIG = {
-  checksPerSecond: 8,
-  eyesClosedSeconds: 2, blinkThreshold: 0.55, recoverSeconds: 2,   // aankh band = beep alarm
-  away2MinSeconds: 120, away30MinSeconds: 1800,                     // chehra nahi dikha
-  hideMinSec: 0.7, hideMaxSec: 20, hideCountTrigger: 2, hideWindowMin: 10, // muh chhupana
-  talkTransitions: 8, talkWindowSec: 6,                             // baat karna
-  laughSmile: 0.5, laughJaw: 0.25, laughSec: 0.6,                   // hasna
-  smileLong: 0.35, smileLongSec: 8,                                 // der tak hasna
-  zoneOutSec: 15,                                                   // soch mein dubna
-  lookMove: 0.12, lookAroundMoves: 3, lookAroundWindowSec: 6,       // idhar-udhar dekhna
-  phoneSec: 10, phonePitch: 0.08, phoneEyeDown: 0.4, phoneGazeVar: 0.02, // phone chalana
-  sillySec: 0.5,                                                    // bekar sa muh
-  proudSec: 1.5, proudPitch: -0.06,                                 // proud
-  distractTrigger: 3,                                               // 3 baar distract
-  hourlyMin: 60,
-  cooldownSec: 25
+  checksPerSecond: 8, calibFrames: 24, smooth: 0.5,
+  eyesClosedSeconds: 2, blinkDelta: 0.5, recoverSeconds: 2,
+  away2MinSeconds: 120, away30MinSeconds: 1800,
+  hideMinSec: 0.7, hideMaxSec: 20, hideCountTrigger: 2, hideWindowMin: 10,
+  talkTransitions: 8, talkWindowSec: 6, jawOpen: 0.12, jawClose: 0.05,
+  laughSmile: 0.35, laughJaw: 0.2, laughSec: 0.6,
+  smileLong: 0.3, smileLongSec: 8, zoneOutSec: 15, lookUpDelta: 0.25,
+  lookMove: 0.14, lookAroundMoves: 3, lookAroundWindowSec: 6, lookDwellMs: 250,
+  awayLook: 0.3, awayLookSec: 6,
+  phoneScore: 0.45, phoneSeenMs: 900,
+  sillySec: 0.5, proudSec: 1.5, proudPitch: -0.06,
+  distractTrigger: 3, hourlyMin: 60, cooldownSec: 25
 };
 
 const SOUNDS = {
-  away30: "sounds/away30.mp3",       // 30 min se zyada nahi dikhe
-  hide: "sounds/hide.mp3",           // muh chhupana (2-3 baar)
-  talking: "sounds/talking.mp3",     // baat karna
-  away2: "sounds/away2.mp3",         // 2 min se nahi dikhe
-  laugh: "sounds/laugh.mp3",         // hasna
-  hourly: "sounds/hourly.mp3",       // har 1 ghanta
-  lookaround: "sounds/lookaround.mp3", // idhar-udhar dekhna
-  phone: "sounds/phone.mp3",         // phone chalana
-  zoneout: "sounds/zoneout.mp3",     // na padhna / hasna / soch mein dubna
-  silly: "sounds/silly.mp3",         // bekar sa muh
-  distract3: "sounds/distract3.mp3", // 3 baar distract
-  proud: "sounds/proud.mp3"          // proud / time complete
+  away30: "sounds/away30.mp3", hide: "sounds/hide.mp3", talking: "sounds/talking.mp3",
+  away2: "sounds/away2.mp3", laugh: "sounds/laugh.mp3", hourly: "sounds/hourly.mp3",
+  lookaround: "sounds/lookaround.mp3",
+  phone: "sounds/zoneout.mp3",        // phone seen -> sound 9
+  zoneout: "sounds/zoneout.mp3",      // sound 9
+  distracted: "sounds/phone.mp3",     // any other distraction (turned away) -> sound 8
+  silly: "sounds/silly.mp3", distract3: "sounds/distract3.mp3", proud: "sounds/proud.mp3"
 };
-const LABELS = {
-  away30: "30 min gayab", hide: "Muh chhupana", talking: "Baat karna", away2: "2 min gayab",
-  laugh: "Hasna", hourly: "1 ghanta poora", lookaround: "Idhar-udhar", phone: "Phone",
-  zoneout: "Soch / hansi", silly: "Bekar muh", distract3: "3 baar distract", proud: "Proud / complete"
-};
-const DISTRACTIONS = ["hide", "talking", "away2", "laugh", "lookaround", "phone", "zoneout", "silly"];
+const LABELS = { away30: "30 min away", hide: "Hiding face", talking: "Talking", away2: "2 min away", laugh: "Laughing", hourly: "1 hour done", lookaround: "Looking around", phone: "Phone seen", zoneout: "Zoning out", distracted: "Distracted", silly: "Silly face", distract3: "3 distractions", proud: "Proud / complete" };
+const DISTRACTIONS = ["hide", "talking", "away2", "laugh", "lookaround", "phone", "zoneout", "distracted", "silly"];
 
 const MP = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
-const MODEL_URL = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task";
+const FACE_MODEL = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task";
+const OBJ_MODEL = "https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite";
 
 const $ = (id) => document.getElementById(id);
-const screens = { setup: $("setup"), session: $("session"), summary: $("summary") };
-let selectedMin = 120, landmarker = null, stream = null, wakeLock = null, s = null;
+const screens = { setup: $("setup"), summary: $("summary") };
+let selectedMin = 120, landmarker = null, objDet = null, stream = null, wakeLock = null, s = null;
 
 function show(name) { Object.entries(screens).forEach(([k, el]) => el.classList.toggle("active", k === name)); }
+
+// ===== Storage (XP + theme) =====
+const store = {
+  get(k, d) { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } },
+  set(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }
+};
+const RANKS = ["Rookie", "Student", "Scholar", "Focused", "Achiever", "Mastermind", "Legend"];
+const levelOf = (xp) => Math.floor(Math.sqrt(xp / 100)) + 1;
+function renderXp() {
+  const { xp, mins } = store.get("fg_progress", { xp: 0, mins: 0 });
+  const lv = levelOf(xp), lo = (lv - 1) ** 2 * 100, hi = lv ** 2 * 100;
+  $("rank").textContent = RANKS[Math.min(lv - 1, RANKS.length - 1)];
+  $("lvl").textContent = `Lv ${lv}`;
+  $("xpFill").style.width = `${((xp - lo) / (hi - lo)) * 100}%`;
+  $("xpText").textContent = `${xp} / ${hi} XP`;
+  $("totalStudy").textContent = `${mins >= 60 ? `${Math.floor(mins / 60)} hr ${mins % 60} min` : `${mins} min`} studied in total`;
+}
+function setTheme(t) {
+  document.documentElement.dataset.theme = t;
+  document.querySelectorAll("#themes button").forEach((b) => b.classList.toggle("on", b.dataset.t === t));
+  store.set("fg_theme", t);
+}
+$("themes").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) setTheme(b.dataset.t); });
+setTheme(store.get("fg_theme", "aurora"));
+renderXp();
 
 // ===== Duration =====
 $("durations").addEventListener("click", (e) => {
   const chip = e.target.closest(".chip");
   if (!chip) return;
   document.querySelectorAll(".chip").forEach((c) => c.classList.remove("selected"));
-  chip.classList.add("selected");
-  selectedMin = Number(chip.dataset.min);
-  $("customMin").value = "";
+  chip.classList.add("selected"); selectedMin = Number(chip.dataset.min); $("customMin").value = "";
 });
 $("customMin").addEventListener("input", () => {
   const v = Number($("customMin").value);
   if (v > 0) { document.querySelectorAll(".chip").forEach((c) => c.classList.remove("selected")); selectedMin = v; }
 });
 
-// ===== Sound player (ek hi audio element, queue ke saath) =====
-const player = new Audio();
-player.preload = "auto";
+// ===== Sound player =====
+const player = new Audio(); player.preload = "auto";
 let queue = [], busy = false;
-
 function playNext() {
   if (busy || !queue.length) return;
-  const key = queue.shift();
-  busy = true;
-  player.src = SOUNDS[key];
-  player.currentTime = 0;
-  player.play().catch((e) => { busy = false; $("setupError").textContent = `Sound nahi baji (${e.name}): ${player.getAttribute("src")}`; playNext(); });
+  busy = true; player.src = SOUNDS[queue.shift()]; player.currentTime = 0;
+  player.play().catch((e) => { busy = false; $("setupError").textContent = `Sound failed (${e.name}): ${player.getAttribute("src")}`; playNext(); });
 }
 player.addEventListener("ended", () => { busy = false; playNext(); });
-player.addEventListener("error", () => {
-  busy = false;
-  const msg = `Sound file nahi mili: ${player.getAttribute("src")}. sounds folder aur naam check karo.`;
-  $("setupError").textContent = msg;
-  if (s) setStatus(msg, true, 5000);
-  playNext();
-});
-
-function playSound(key) {
-  if (queue.length >= 2) return;
-  queue.push(key);
-  playNext();
-}
-
+player.addEventListener("error", () => { busy = false; $("setupError").textContent = `Sound file missing: ${player.getAttribute("src")}`; playNext(); });
+function playSound(key) { if (queue.length < 2) { queue.push(key); playNext(); } }
 for (const key of Object.keys(SOUNDS)) {
-  const b = document.createElement("button");
-  b.type = "button"; b.className = "ghost"; b.textContent = LABELS[key];
+  const b = document.createElement("button"); b.type = "button"; b.textContent = LABELS[key];
   b.addEventListener("click", () => { queue = []; busy = false; playSound(key); });
   $("soundTests").appendChild(b);
 }
 
-// ===== Beep alarm (aankh band hone par) =====
+// ===== Beep alarm (eyes closed) =====
 let beepCtx = null, beepTimer = null;
 function beepOnce() {
   const o = beepCtx.createOscillator(), g = beepCtx.createGain();
   o.type = "square"; o.frequency.value = 880; g.gain.value = 0.4;
-  o.connect(g).connect(beepCtx.destination);
-  o.start(); o.stop(beepCtx.currentTime + 0.25);
+  o.connect(g).connect(beepCtx.destination); o.start(); o.stop(beepCtx.currentTime + 0.25);
 }
 function startAlarm() {
   if (s.alarmOn) return;
   s.alarmOn = true; s.alarmSince = performance.now();
-  $("alarm").hidden = false;
   if (beepCtx) { beepCtx.resume(); beepOnce(); beepTimer = setInterval(beepOnce, 500); }
 }
 function stopAlarm() {
-  if (!s.alarmOn) return;
-  s.alarmMs += performance.now() - s.alarmSince;
-  s.alarmOn = false; s.okSince = null;
-  $("alarm").hidden = true;
+  if (!s || !s.alarmOn) return;
+  s.alarmMs += performance.now() - s.alarmSince; s.alarmOn = false; s.okSince = null;
   clearInterval(beepTimer); beepTimer = null;
 }
 
-// ===== Camera + model =====
-async function loadDetector() {
+// ===== Camera + models =====
+async function loadModels() {
   if (landmarker) return;
   const mod = await import(`${MP}/vision_bundle.mjs`);
   const fileset = await mod.FilesetResolver.forVisionTasks(`${MP}/wasm`);
-  const make = (delegate) => mod.FaceLandmarker.createFromOptions(fileset, {
-    baseOptions: { modelAssetPath: MODEL_URL, delegate },
-    runningMode: "VIDEO", numFaces: 1, outputFaceBlendshapes: true
-  });
-  try { landmarker = await make("GPU"); } catch { landmarker = await make("CPU"); }
+  const make = (Cls, path, extra) => async (delegate) => Cls.createFromOptions(fileset, { baseOptions: { modelAssetPath: path, delegate }, runningMode: "VIDEO", ...extra });
+  const face = make(mod.FaceLandmarker, FACE_MODEL, { numFaces: 1, outputFaceBlendshapes: true });
+  try { landmarker = await face("GPU"); } catch { landmarker = await face("CPU"); }
+  try { objDet = await make(mod.ObjectDetector, OBJ_MODEL, { scoreThreshold: CONFIG.phoneScore, categoryAllowlist: ["cell phone"] })("CPU"); } catch { objDet = null; }
 }
 async function startCamera() {
-  stream = await navigator.mediaDevices.getUserMedia({
-    video: { facingMode: "user", width: { ideal: 640 }, height: { ideal: 480 } }, audio: false
-  });
-  $("video").srcObject = stream;
-  await $("video").play();
+  stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
+  $("video").srcObject = stream; await $("video").play();
 }
-function stopCamera() {
-  if (stream) stream.getTracks().forEach((t) => t.stop());
-  stream = null; $("video").srcObject = null;
-}
+function stopCamera() { if (stream) stream.getTracks().forEach((t) => t.stop()); stream = null; $("video").srcObject = null; }
 async function keepAwake() { try { wakeLock = await navigator.wakeLock.request("screen"); } catch {} }
 document.addEventListener("visibilitychange", () => { if (s && document.visibilityState === "visible") keepAwake(); });
 
 // ===== Helpers =====
 const pad = (n) => String(n).padStart(2, "0");
 const fmt = (ms) => { const t = Math.max(0, Math.round(ms / 1000)); return `${pad(Math.floor(t / 3600))}:${pad(Math.floor((t % 3600) / 60))}:${pad(t % 60)}`; };
-const fmtShort = (ms) => { const m = Math.round(ms / 60000); return m >= 60 ? `${Math.floor(m / 60)} ghanta ${m % 60} min` : `${m} min`; };
-let statusTimer = null;
-function setStatus(text, warn = false, holdMs = 0) {
-  if (s && s.statusLockUntil > performance.now() && !holdMs) return;
-  if (s && holdMs) s.statusLockUntil = performance.now() + holdMs;
-  $("status").textContent = text;
-  $("status").classList.toggle("warn", warn);
-}
+const fmtShort = (ms) => { const m = Math.round(ms / 60000); return m >= 60 ? `${Math.floor(m / 60)} hr ${m % 60} min` : `${m} min`; };
 
-// Event fire karo (cooldown ke saath)
 function fire(key) {
   const now = performance.now();
   if (s.lastFire[key] && now - s.lastFire[key] < CONFIG.cooldownSec * 1000) return;
-  s.lastFire[key] = now;
-  playSound(key);
-  setStatus(`Sound: ${LABELS[key]}`, true, 3000);
+  s.lastFire[key] = now; playSound(key);
   if (DISTRACTIONS.includes(key)) {
     s.distractions++; s.distractRun++;
-    $("alarmCount").textContent = s.distractions;
-    if (s.distractRun >= CONFIG.distractTrigger) { s.distractRun = 0; s.lastFire.distract3 = now; playSound("distract3"); }
+    if (s.distractRun >= CONFIG.distractTrigger) { s.distractRun = 0; playSound("distract3"); }
   }
 }
-
-// cond lagatar sec tak true rahe to ek baar true deta hai
+// true once when cond stays true for `sec` seconds
 function hold(key, cond, sec, now) {
   if (!cond) { delete s.holds[key]; delete s.fired[key]; return false; }
   s.holds[key] ??= now;
@@ -177,16 +148,20 @@ function hold(key, cond, sec, now) {
   return false;
 }
 
-const avg = (a) => a.reduce((x, y) => x + y, 0) / (a.length || 1);
-const variance = (a) => { const m = avg(a); return avg(a.map((x) => (x - m) ** 2)); };
-
 // ===== Main check =====
 function check() {
   const video = $("video");
   if (!landmarker || video.readyState < 2) return;
   const now = performance.now();
-  const res = landmarker.detectForVideo(video, now);
 
+  if (objDet && s.calibDone && ++s.frame % 4 === 0) {
+    let seen = false;
+    try { seen = objDet.detectForVideo(video, now).detections.length > 0; } catch {}
+    s.phoneSince = seen ? (s.phoneSince ?? now) : null;
+    if (s.phoneSince && now - s.phoneSince >= CONFIG.phoneSeenMs) fire("phone");
+  }
+
+  const res = landmarker.detectForVideo(video, now);
   if (!res.faceLandmarks || !res.faceLandmarks.length) return onAbsent(now);
   onPresent(now, res);
 }
@@ -195,16 +170,16 @@ function onAbsent(now) {
   s.eyesSince = null; s.okSince = null; s.holds = {}; s.fired = {};
   s.absentSince ??= now;
   const secs = (now - s.absentSince) / 1000;
-  setStatus("Chehra nahi dikh raha…", true);
   if (secs >= CONFIG.away30MinSeconds) { if (!s.a30) { s.a30 = true; fire("away30"); } }
   else if (secs >= CONFIG.away2MinSeconds) { if (!s.a2) { s.a2 = true; fire("away2"); } }
 }
 
+const KEYS = ["blink", "smile", "jaw", "lookUp", "tongue", "puff", "asym", "gazeX", "pitch", "yaw"];
+
 function onPresent(now, res) {
-  // wapas aaye: muh chhupana count karo
   if (s.absentSince) {
     const d = (now - s.absentSince) / 1000;
-    if (d >= CONFIG.hideMinSec && d <= CONFIG.hideMaxSec) {
+    if (s.calibDone && d >= CONFIG.hideMinSec && d <= CONFIG.hideMaxSec) {
       s.hides.push(now);
       s.hides = s.hides.filter((t) => now - t < CONFIG.hideWindowMin * 60000);
       if (s.hides.length >= CONFIG.hideCountTrigger) { s.hides = []; fire("hide"); }
@@ -215,172 +190,142 @@ function onPresent(now, res) {
   const lm = res.faceLandmarks[0];
   const cats = res.faceBlendshapes?.[0]?.categories || [];
   const b = (n) => cats.find((c) => c.categoryName === n)?.score ?? 0;
+  const nose = lm[1], le = lm[33], re = lm[263], chin = lm[152], eyeMidY = (le.y + re.y) / 2;
 
-  const blink = (b("eyeBlinkLeft") + b("eyeBlinkRight")) / 2;
-  const smile = (b("mouthSmileLeft") + b("mouthSmileRight")) / 2;
-  const jaw = b("jawOpen");
-  const lookDown = (b("eyeLookDownLeft") + b("eyeLookDownRight")) / 2;
-  const lookUp = (b("eyeLookUpLeft") + b("eyeLookUpRight")) / 2;
-  const gazeX = (b("eyeLookInLeft") + b("eyeLookOutRight")) - (b("eyeLookOutLeft") + b("eyeLookInRight"));
+  const raw = {
+    blink: (b("eyeBlinkLeft") + b("eyeBlinkRight")) / 2,
+    smile: (b("mouthSmileLeft") + b("mouthSmileRight")) / 2,
+    jaw: b("jawOpen"),
+    lookUp: (b("eyeLookUpLeft") + b("eyeLookUpRight")) / 2,
+    tongue: b("tongueOut"), puff: b("cheekPuff"),
+    asym: Math.abs(b("mouthSmileLeft") - b("mouthSmileRight")),
+    gazeX: (b("eyeLookInLeft") + b("eyeLookOutRight")) - (b("eyeLookOutLeft") + b("eyeLookInRight")),
+    pitch: (nose.y - eyeMidY) / (chin.y - eyeMidY),
+    yaw: (nose.x - (le.x + re.x) / 2) / Math.abs(re.x - le.x)
+  };
+  // smoothing cuts jitter and false triggers
+  for (const k of KEYS) s.sm[k] = s.sm[k] === undefined ? raw[k] : s.sm[k] * CONFIG.smooth + raw[k] * (1 - CONFIG.smooth);
 
-  // sar ki position (image landmarks se)
-  const nose = lm[1], le = lm[33], re = lm[263], chin = lm[152];
-  const eyeMidY = (le.y + re.y) / 2;
-  const pitchRaw = (nose.y - eyeMidY) / (chin.y - eyeMidY);
-  const yawRaw = (nose.x - (le.x + re.x) / 2) / Math.abs(re.x - le.x);
-
-  // calibration: shuru ke kuch frames seedha dekho
-  if (s.calib.n < 20) {
-    s.calib.p += pitchRaw; s.calib.y += yawRaw; s.calib.n++;
-    setStatus("Seedha camera ki taraf dekho, calibrate ho raha hai…");
-    if (s.calib.n === 20) { s.basePitch = s.calib.p / 20; s.baseYaw = s.calib.y / 20; }
+  // silent calibration: learn the person's neutral face
+  if (!s.calibDone) {
+    for (const k of KEYS) s.calib[k] = (s.calib[k] || 0) + s.sm[k];
+    if (++s.calibN >= CONFIG.calibFrames) { for (const k of KEYS) s.base[k] = s.calib[k] / s.calibN; s.calibDone = true; }
     return;
   }
-  const dp = pitchRaw - s.basePitch;      // + = neeche, - = upar
-  const dy = yawRaw - s.baseYaw;
+  const d = {}; for (const k of KEYS) d[k] = s.sm[k] - s.base[k];
+  const smile = Math.max(0, d.smile), jaw = Math.max(0, d.jaw);
 
-  // --- Aankh band: beep alarm ---
-  if (blink > CONFIG.blinkThreshold) {
+  // Eyes closed (not while laughing/squinting)
+  if (d.blink > CONFIG.blinkDelta && smile < CONFIG.laughSmile) {
     s.eyesSince ??= now; s.okSince = null;
-    setStatus("Aankhein band ho rahi hain…", true);
     if ((now - s.eyesSince) / 1000 >= CONFIG.eyesClosedSeconds) startAlarm();
-    updateDebug({ blink, smile, jaw, lookDown, lookUp, dp, dy });
-    return;
+    debug(d); return;
   }
   s.eyesSince = null;
-  if (s.alarmOn) {
-    s.okSince ??= now;
-    if ((now - s.okSince) / 1000 >= CONFIG.recoverSeconds) stopAlarm();
-  }
-  setStatus("Sab theek hai, padhte raho");
+  if (s.alarmOn) { s.okSince ??= now; if ((now - s.okSince) / 1000 >= CONFIG.recoverSeconds) stopAlarm(); }
 
-  // --- Hasna ---
-  const laughing = smile > CONFIG.laughSmile && jaw > CONFIG.laughJaw;
-  if (hold("laugh", laughing, CONFIG.laughSec, now)) fire("laugh");
+  if (hold("laugh", smile > CONFIG.laughSmile && jaw > CONFIG.laughJaw, CONFIG.laughSec, now)) fire("laugh");
 
-  // --- Der tak muskurana ya soch mein dubna ---
-  const smilingLong = smile > CONFIG.smileLong;
-  const stillMs = Math.abs(dy) < CONFIG.lookMove && Math.abs(dp) < 0.05;
-  const zoning = lookUp > 0.25 && stillMs;
-  if (hold("smileLong", smilingLong, CONFIG.smileLongSec, now) ||
-      hold("zone", zoning, CONFIG.zoneOutSec, now)) fire("zoneout");
+  const still = Math.abs(d.yaw) < CONFIG.lookMove && Math.abs(d.pitch) < 0.05;
+  if (hold("smileLong", smile > CONFIG.smileLong, CONFIG.smileLongSec, now) ||
+      hold("zone", d.lookUp > CONFIG.lookUpDelta && still, CONFIG.zoneOutSec, now)) fire("zoneout");
 
-  // --- Bekar sa muh ---
-  const silly = b("tongueOut") > 0.4 || b("cheekPuff") > 0.5 || b("mouthPucker") > 0.7 ||
-                b("mouthFunnel") > 0.7 || Math.abs(b("mouthSmileLeft") - b("mouthSmileRight")) > 0.5;
-  if (hold("silly", silly, CONFIG.sillySec, now)) fire("silly");
+  if (hold("silly", d.tongue > 0.4 || d.puff > 0.5 || d.asym > 0.6, CONFIG.sillySec, now)) fire("silly");
+  if (hold("proud", smile > 0.15 && smile < CONFIG.smileLong && jaw < 0.15 && d.pitch < CONFIG.proudPitch, CONFIG.proudSec, now)) fire("proud");
 
-  // --- Proud: halki muskaan + thodi thuddi upar ---
-  const proud = smile > 0.2 && smile < CONFIG.laughSmile && jaw < 0.2 && dp < CONFIG.proudPitch;
-  if (hold("proud", proud, CONFIG.proudSec, now)) fire("proud");
-
-  // --- Baat karna: muh baar-baar khulna band hona ---
-  const open = s.mouthOpen ? jaw > 0.08 : jaw > 0.18;
+  // Talking: repeated mouth open/close, no smiling
+  const open = s.mouthOpen ? jaw > CONFIG.jawClose : jaw > CONFIG.jawOpen;
   if (open !== s.mouthOpen) { s.mouthOpen = open; s.talkT.push(now); }
   s.talkT = s.talkT.filter((t) => now - t < CONFIG.talkWindowSec * 1000);
   if (s.talkT.length >= CONFIG.talkTransitions && smile < CONFIG.laughSmile) { s.talkT = []; fire("talking"); }
 
-  // --- Idhar-udhar dekhna: sar baar-baar left-right ---
-  const side = dy > CONFIG.lookMove ? 1 : dy < -CONFIG.lookMove ? -1 : 0;
-  if (side !== 0 && side !== s.lastSide) {
+  // Looking around: head swings left/right, each side held briefly
+  const side = d.yaw > CONFIG.lookMove ? 1 : d.yaw < -CONFIG.lookMove ? -1 : 0;
+  if (side !== s.candSide) { s.candSide = side; s.candSince = now; }
+  if (side !== 0 && side !== s.lastSide && now - s.candSince >= CONFIG.lookDwellMs) {
     if (s.lastSide !== 0) s.lookT.push(now);
     s.lastSide = side;
   }
   s.lookT = s.lookT.filter((t) => now - t < CONFIG.lookAroundWindowSec * 1000);
   if (s.lookT.length >= CONFIG.lookAroundMoves) { s.lookT = []; fire("lookaround"); }
 
-  // --- Phone: sar neeche + nazar neeche + nazar ek jagah tiki (padhne mein nazar left-right hoti hai) ---
-  s.gazeHist.push(gazeX);
-  if (s.gazeHist.length > CONFIG.checksPerSecond * 5) s.gazeHist.shift();
-  const phoneLike = dp > CONFIG.phonePitch && lookDown > CONFIG.phoneEyeDown &&
-                    s.gazeHist.length >= CONFIG.checksPerSecond * 4 && variance(s.gazeHist) < CONFIG.phoneGazeVar;
-  if (hold("phone", phoneLike, CONFIG.phoneSec, now)) fire("phone");
-
-  updateDebug({ blink, smile, jaw, lookDown, lookUp, dp, dy, gv: variance(s.gazeHist) });
+  // Turned away for a long time
+  if (hold("away", Math.abs(d.yaw) > CONFIG.awayLook, CONFIG.awayLookSec, now)) fire("distracted");
+  debug(d);
 }
 
-let lastDebug = 0;
-function updateDebug(v) {
-  if (!$("debugOn").checked) return;
-  const n = performance.now();
-  if (n - lastDebug < 300) return;
-  lastDebug = n;
+let lastDbg = 0;
+function debug(d) {
+  if (!$("debugOn").checked || performance.now() - lastDbg < 300) return;
+  lastDbg = performance.now();
   $("debug").hidden = false;
-  $("debug").textContent = Object.entries(v).map(([k, x]) => `${k}: ${x.toFixed(2)}`).join("   ");
+  $("debug").textContent = Object.entries(d).map(([k, v]) => `${k} ${v.toFixed(2)}`).join("  ");
 }
 
 // ===== Timer =====
 function tick() {
   const left = s.endAt - Date.now();
-  const total = s.totalMs;
   $("timeLeft").textContent = fmt(left);
-  $("barFill").style.width = `${Math.min(100, ((total - left) / total) * 100)}%`;
-
-  const elapsed = total - Math.max(0, left);
-  const alarmNow = s.alarmOn ? performance.now() - s.alarmSince : 0;
-  $("focusPct").textContent = elapsed > 0 ? `${Math.round((1 - Math.min(1, (s.alarmMs + alarmNow) / elapsed)) * 100)}%` : "100%";
-
+  const elapsed = s.totalMs - Math.max(0, left);
   const hours = Math.floor(elapsed / (CONFIG.hourlyMin * 60000));
   if (hours > s.hoursDone && left > 0) { s.hoursDone = hours; playSound("hourly"); }
-
   if (left <= 0) endSession(true);
 }
+
+// Tap the camera to peek at the timer
+let peekTimer = null;
+$("session").addEventListener("click", (e) => {
+  if (e.target.closest("#stopBtn")) return;
+  $("peek").hidden = false; clearTimeout(peekTimer);
+  peekTimer = setTimeout(() => { $("peek").hidden = true; }, 4000);
+});
 
 // ===== Start / End =====
 async function startSession() {
   $("setupError").textContent = "";
-  const btn = $("startBtn");
-  btn.disabled = true; btn.textContent = "Camera aur model load ho raha hai…";
-
-  // audio ko tap par unlock karo
+  const btn = $("startBtn"); btn.disabled = true; btn.textContent = "Loading camera…";
   try { player.src = SOUNDS.proud; player.muted = true; await player.play(); player.pause(); player.muted = false; busy = false; } catch { player.muted = false; }
   try { beepCtx = beepCtx || new (window.AudioContext || window.webkitAudioContext)(); await beepCtx.resume(); } catch {}
-
-  try { await Promise.all([loadDetector(), startCamera()]); }
+  try { await Promise.all([loadModels(), startCamera()]); }
   catch (err) {
     stopCamera();
-    $("setupError").textContent = err.name === "NotAllowedError"
-      ? "Camera ki permission do, tabhi kaam karega."
-      : "Camera ya model load nahi hua. Internet check karo aur page ko localhost ya https se kholo.";
-    btn.disabled = false; btn.textContent = "Padhai shuru karo";
-    return;
+    $("setupError").textContent = err.name === "NotAllowedError" ? "Allow camera access to continue." : "Could not load the camera or models. Check your internet and open the page via localhost or https.";
+    btn.disabled = false; btn.textContent = "Start studying"; return;
   }
-  btn.disabled = false; btn.textContent = "Padhai shuru karo";
+  btn.disabled = false; btn.textContent = "Start studying";
 
   const totalMs = selectedMin * 60000;
-  s = {
-    totalMs, endAt: Date.now() + totalMs,
-    alarmOn: false, alarmSince: 0, alarmMs: 0, eyesSince: null, okSince: null,
-    absentSince: null, a2: false, a30: false, hides: [],
-    holds: {}, fired: {}, lastFire: {}, statusLockUntil: 0,
-    talkT: [], mouthOpen: false, lookT: [], lastSide: 0, gazeHist: [],
-    calib: { p: 0, y: 0, n: 0 }, basePitch: 0, baseYaw: 0,
+  s = { totalMs, endAt: Date.now() + totalMs, alarmOn: false, alarmSince: 0, alarmMs: 0, eyesSince: null, okSince: null,
+    absentSince: null, a2: false, a30: false, hides: [], holds: {}, fired: {}, lastFire: {},
+    talkT: [], mouthOpen: false, lookT: [], lastSide: 0, candSide: 0, candSince: 0,
+    sm: {}, calib: {}, base: {}, calibN: 0, calibDone: false, frame: 0, phoneSince: null,
     distractions: 0, distractRun: 0, hoursDone: 0,
-    checkTimer: setInterval(check, 1000 / CONFIG.checksPerSecond),
-    tickTimer: setInterval(tick, 250)
-  };
-  $("alarmCount").textContent = "0";
-  $("focusPct").textContent = "100%";
-  $("debug").hidden = true;
-  setStatus("Seedha camera ki taraf dekho, calibrate ho raha hai…");
-  show("session");
-  keepAwake();
-  tick();
+    checkTimer: setInterval(check, 1000 / CONFIG.checksPerSecond), tickTimer: setInterval(tick, 250) };
+  $("setup").classList.remove("active"); $("peek").hidden = true; $("session").hidden = false;
+  try { await document.documentElement.requestFullscreen?.(); } catch {}
+  keepAwake(); tick();
 }
 
 function endSession(completed) {
   if (!s) return;
-  clearInterval(s.checkTimer); clearInterval(s.tickTimer);
-  stopAlarm(); stopCamera();
+  clearInterval(s.checkTimer); clearInterval(s.tickTimer); stopAlarm(); stopCamera();
   if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
+  if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+
   const elapsed = Math.min(s.totalMs, s.totalMs - Math.max(0, s.endAt - Date.now()));
-  $("sumTitle").textContent = completed ? "Shabaash, session poora hua!" : "Session band kiya";
-  $("sumTotal").textContent = fmtShort(elapsed);
-  $("sumFocus").textContent = fmtShort(Math.max(0, elapsed - s.alarmMs));
-  $("sumAlarms").textContent = s.distractions;
-  s = null;
-  $("debug").hidden = true;
-  show("summary");
+  const focusMs = Math.max(0, elapsed - s.alarmMs), focusMin = Math.floor(focusMs / 60000);
+  const gained = Math.max(0, focusMin * 10 - s.distractions * 5) + (completed ? 50 : 0);
+  const prog = store.get("fg_progress", { xp: 0, mins: 0 });
+  const before = levelOf(prog.xp);
+  prog.xp += gained; prog.mins += focusMin; store.set("fg_progress", prog);
+
+  $("sumTitle").textContent = completed ? "Session complete" : "Session ended";
+  $("sumTotal").textContent = fmtShort(elapsed); $("sumFocus").textContent = fmtShort(focusMs);
+  $("sumAlarms").textContent = s.distractions; $("sumXp").textContent = `+${gained} XP`;
+  const up = levelOf(prog.xp) > before; $("levelUp").hidden = !up;
+  if (up) $("levelUp").textContent = `Level up! You are now Lv ${levelOf(prog.xp)}.`;
+  renderXp(); s = null;
+  $("session").hidden = true; $("debug").hidden = true; show("summary");
   if (completed) playSound("proud");
 }
 
