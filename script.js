@@ -3,7 +3,7 @@ const CONFIG = {
   checksPerSecond: 8, calibFrames: 24, smooth: 0.5,
   eyesClosedSeconds: 2, blinkDelta: 0.5, recoverSeconds: 2,
   away2MinSeconds: 120, away30MinSeconds: 1800,
-  hideMinSec: 0.7, hideMaxSec: 20, hideCountTrigger: 2, hideWindowMin: 10,
+  hideAfterSec: 0.5,   // face covered/hidden for this long -> sound right away
   talkTransitions: 8, talkWindowSec: 6, jawOpen: 0.12, jawClose: 0.05,
   laughSmile: 0.35, laughJaw: 0.2, laughSec: 0.6,
   smileLong: 0.3, smileLongSec: 8, zoneOutSec: 15, lookUpDelta: 0.25,
@@ -11,7 +11,7 @@ const CONFIG = {
   awayLook: 0.3, awayLookSec: 6,
   phoneScore: 0.45, phoneSeenMs: 900,
   sillySec: 0.5, proudSec: 1.5, proudPitch: -0.06,
-  distractTrigger: 3, hourlyMin: 60, cooldownSec: 25
+  distractTrigger: 3, hourlyMin: 60, cooldownSec: 25, cooldownByKey: { hide: 4 }
 };
 
 const SOUNDS = {
@@ -28,11 +28,12 @@ const DISTRACTIONS = ["hide", "talking", "away2", "laugh", "lookaround", "phone"
 
 const MP = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
 const FACE_MODEL = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task";
+const DET_MODEL = "https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite";
 const OBJ_MODEL = "https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite";
 
 const $ = (id) => document.getElementById(id);
 const screens = { setup: $("setup"), summary: $("summary") };
-let selectedMin = 120, landmarker = null, objDet = null, stream = null, wakeLock = null, s = null;
+let selectedMin = 120, landmarker = null, objDet = null, faceDet = null, stream = null, wakeLock = null, s = null;
 
 function show(name) { Object.entries(screens).forEach(([k, el]) => el.classList.toggle("active", k === name)); }
 
@@ -83,7 +84,10 @@ function playNext() {
 }
 player.addEventListener("ended", () => { busy = false; playNext(); });
 player.addEventListener("error", () => { busy = false; $("setupError").textContent = `Sound file missing: ${player.getAttribute("src")}`; playNext(); });
-function playSound(key) { if (queue.length < 2) { queue.push(key); playNext(); } }
+function playSound(key, urgent) {
+  if (urgent) { queue = []; busy = false; player.pause(); queue.push(key); playNext(); return; }
+  if (queue.length < 2) { queue.push(key); playNext(); }
+}
 for (const key of Object.keys(SOUNDS)) {
   const b = document.createElement("button"); b.type = "button"; b.textContent = LABELS[key];
   b.addEventListener("click", () => { queue = []; busy = false; playSound(key); });
@@ -114,8 +118,9 @@ async function loadModels() {
   const mod = await import(`${MP}/vision_bundle.mjs`);
   const fileset = await mod.FilesetResolver.forVisionTasks(`${MP}/wasm`);
   const make = (Cls, path, extra) => async (delegate) => Cls.createFromOptions(fileset, { baseOptions: { modelAssetPath: path, delegate }, runningMode: "VIDEO", ...extra });
-  const face = make(mod.FaceLandmarker, FACE_MODEL, { numFaces: 1, outputFaceBlendshapes: true });
+  const face = make(mod.FaceLandmarker, FACE_MODEL, { numFaces: 1, outputFaceBlendshapes: true, minFaceDetectionConfidence: 0.65, minFacePresenceConfidence: 0.65, minTrackingConfidence: 0.65 });
   try { landmarker = await face("GPU"); } catch { landmarker = await face("CPU"); }
+  try { faceDet = await make(mod.FaceDetector, DET_MODEL, { minDetectionConfidence: 0.5 })("CPU"); } catch { faceDet = null; }
   try { objDet = await make(mod.ObjectDetector, OBJ_MODEL, { scoreThreshold: CONFIG.phoneScore, categoryAllowlist: ["cell phone"] })("CPU"); } catch { objDet = null; }
 }
 async function startCamera() {
@@ -131,10 +136,61 @@ const pad = (n) => String(n).padStart(2, "0");
 const fmt = (ms) => { const t = Math.max(0, Math.round(ms / 1000)); return `${pad(Math.floor(t / 3600))}:${pad(Math.floor((t % 3600) / 60))}:${pad(t % 60)}`; };
 const fmtShort = (ms) => { const m = Math.round(ms / 60000); return m >= 60 ? `${Math.floor(m / 60)} hr ${m % 60} min` : `${m} min`; };
 
+let statusUntil = 0;
+function setStatus(text, warn = false, holdMs = 0) {
+  const n = performance.now();
+  if (!holdMs && n < statusUntil) return;
+  if (holdMs) statusUntil = n + holdMs;
+  $("status").textContent = text;
+  $("statusPill").classList.toggle("warn", warn);
+}
+function renderHud() {
+  const elapsed = s.totalMs - Math.max(0, s.endAt - Date.now());
+  const focusMs = Math.max(0, elapsed - s.alarmMs - (s.alarmOn ? performance.now() - s.alarmSince : 0));
+  const gain = Math.max(0, Math.floor(focusMs / 6000) - s.distractions * 5);
+  const xp = s.baseProg.xp + gain, lv = levelOf(xp), lo = (lv - 1) ** 2 * 100, hi = lv ** 2 * 100;
+  $("hRank").textContent = RANKS[Math.min(lv - 1, RANKS.length - 1)];
+  $("hLvl").textContent = `Lv ${lv}`;
+  $("hGain").textContent = `+${gain} XP`;
+  $("hXpFill").style.width = `${((xp - lo) / (hi - lo)) * 100}%`;
+  $("hXpText").textContent = `${xp} / ${hi} XP`;
+}
+
+// Face box + confidence overlay
+function drawLoop() {
+  if (!s) return;
+  const v = $("video"), c = $("overlay");
+  if (v.videoWidth && c.width !== v.videoWidth) { c.width = v.videoWidth; c.height = v.videoHeight; }
+  const W = c.width, H = c.height, ctx = c.getContext("2d");
+  ctx.clearRect(0, 0, W, H);
+  const t = s.target;
+  if (t) {
+    const b = (s.box ??= { ...t });
+    for (const q of ["x0", "y0", "x1", "y1"]) b[q] += (t[q] - b[q]) * 0.35;
+    const px = (b.x1 - b.x0) * 0.1, py = (b.y1 - b.y0) * 0.12;
+    const x = (1 - (b.x1 + px)) * W, y = (b.y0 - py) * H, w = (b.x1 - b.x0 + 2 * px) * W, h = (b.y1 - b.y0 + 2 * py) * H;
+    const col = s.alarmOn ? "#ff6b5e" : s.accent, lw = Math.max(2, W / 240);
+    const rr = (X, Y, A, B, R) => { ctx.beginPath(); ctx.roundRect ? ctx.roundRect(X, Y, A, B, R) : ctx.rect(X, Y, A, B); };
+    ctx.lineWidth = lw; ctx.strokeStyle = col; ctx.shadowColor = col; ctx.shadowBlur = lw * 6;
+    rr(x, y, w, h, w * 0.12); ctx.stroke();
+    ctx.shadowBlur = 0;
+    const label = s.pct ? `${s.pct}%` : "Face", fs = Math.round(W / 24);
+    ctx.font = `700 ${fs}px "Bricolage Grotesque", system-ui, sans-serif`;
+    const lw2 = ctx.measureText(label).width + fs, lh = fs * 1.6, ly = Math.max(4, y - lh - lw * 2);
+    rr(x, ly, lw2, lh, lh / 2);
+    ctx.fillStyle = "rgba(255,255,255,0.22)"; ctx.fill();
+    ctx.lineWidth = 1.5; ctx.strokeStyle = "rgba(255,255,255,0.6)"; ctx.stroke();
+    ctx.fillStyle = "#fff"; ctx.textBaseline = "middle"; ctx.fillText(label, x + fs / 2, ly + lh / 2 + 1);
+  } else s.box = null;
+  requestAnimationFrame(drawLoop);
+}
+
 function fire(key) {
   const now = performance.now();
-  if (s.lastFire[key] && now - s.lastFire[key] < CONFIG.cooldownSec * 1000) return;
-  s.lastFire[key] = now; playSound(key);
+  const cd = (CONFIG.cooldownByKey[key] ?? CONFIG.cooldownSec) * 1000;
+  if (s.lastFire[key] && now - s.lastFire[key] < cd) return;
+  s.lastFire[key] = now; playSound(key, key === "hide");
+  setStatus(LABELS[key], true, 3000);
   if (DISTRACTIONS.includes(key)) {
     s.distractions++; s.distractRun++;
     if (s.distractRun >= CONFIG.distractTrigger) { s.distractRun = 0; playSound("distract3"); }
@@ -161,15 +217,20 @@ function check() {
     if (s.phoneSince && now - s.phoneSince >= CONFIG.phoneSeenMs) fire("phone");
   }
 
+  if (faceDet && ++s.fd % 2 === 0) {
+    try { const sc = faceDet.detectForVideo(video, now).detections[0]?.categories?.[0]?.score; s.pct = sc ? Math.round(sc * 100) : null; } catch {}
+  }
   const res = landmarker.detectForVideo(video, now);
   if (!res.faceLandmarks || !res.faceLandmarks.length) return onAbsent(now);
   onPresent(now, res);
 }
 
 function onAbsent(now) {
+  s.target = null; s.pct = null; setStatus("Face not visible", true);
   s.eyesSince = null; s.okSince = null; s.holds = {}; s.fired = {};
   s.absentSince ??= now;
   const secs = (now - s.absentSince) / 1000;
+  if (s.calibDone && !s.hideFired && secs >= CONFIG.hideAfterSec && secs < CONFIG.away2MinSeconds) { s.hideFired = true; fire("hide"); }
   if (secs >= CONFIG.away30MinSeconds) { if (!s.a30) { s.a30 = true; fire("away30"); } }
   else if (secs >= CONFIG.away2MinSeconds) { if (!s.a2) { s.a2 = true; fire("away2"); } }
 }
@@ -177,19 +238,14 @@ function onAbsent(now) {
 const KEYS = ["blink", "smile", "jaw", "lookUp", "tongue", "puff", "asym", "gazeX", "pitch", "yaw"];
 
 function onPresent(now, res) {
-  if (s.absentSince) {
-    const d = (now - s.absentSince) / 1000;
-    if (s.calibDone && d >= CONFIG.hideMinSec && d <= CONFIG.hideMaxSec) {
-      s.hides.push(now);
-      s.hides = s.hides.filter((t) => now - t < CONFIG.hideWindowMin * 60000);
-      if (s.hides.length >= CONFIG.hideCountTrigger) { s.hides = []; fire("hide"); }
-    }
-    s.absentSince = null; s.a2 = false; s.a30 = false;
-  }
+  if (s.absentSince) { s.absentSince = null; s.a2 = false; s.a30 = false; s.hideFired = false; }
 
   const lm = res.faceLandmarks[0];
   const cats = res.faceBlendshapes?.[0]?.categories || [];
   const b = (n) => cats.find((c) => c.categoryName === n)?.score ?? 0;
+  let x0 = 1, y0 = 1, x1 = 0, y1 = 0;
+  for (const p of lm) { if (p.x < x0) x0 = p.x; if (p.x > x1) x1 = p.x; if (p.y < y0) y0 = p.y; if (p.y > y1) y1 = p.y; }
+  s.target = { x0, y0, x1, y1 };
   const nose = lm[1], le = lm[33], re = lm[263], chin = lm[152], eyeMidY = (le.y + re.y) / 2;
 
   const raw = {
@@ -208,6 +264,7 @@ function onPresent(now, res) {
 
   // silent calibration: learn the person's neutral face
   if (!s.calibDone) {
+    setStatus("Calibrating — look straight at the camera");
     for (const k of KEYS) s.calib[k] = (s.calib[k] || 0) + s.sm[k];
     if (++s.calibN >= CONFIG.calibFrames) { for (const k of KEYS) s.base[k] = s.calib[k] / s.calibN; s.calibDone = true; }
     return;
@@ -218,12 +275,14 @@ function onPresent(now, res) {
   // Eyes closed (not while laughing/squinting)
   if (d.blink > CONFIG.blinkDelta && smile < CONFIG.laughSmile) {
     s.eyesSince ??= now; s.okSince = null;
+    setStatus("Eyes closed", true);
     if ((now - s.eyesSince) / 1000 >= CONFIG.eyesClosedSeconds) startAlarm();
     debug(d); return;
   }
   s.eyesSince = null;
   if (s.alarmOn) { s.okSince ??= now; if ((now - s.okSince) / 1000 >= CONFIG.recoverSeconds) stopAlarm(); }
 
+  setStatus("Focused");
   if (hold("laugh", smile > CONFIG.laughSmile && jaw > CONFIG.laughJaw, CONFIG.laughSec, now)) fire("laugh");
 
   const still = Math.abs(d.yaw) < CONFIG.lookMove && Math.abs(d.pitch) < 0.05;
@@ -266,19 +325,12 @@ function debug(d) {
 function tick() {
   const left = s.endAt - Date.now();
   $("timeLeft").textContent = fmt(left);
+  renderHud();
   const elapsed = s.totalMs - Math.max(0, left);
   const hours = Math.floor(elapsed / (CONFIG.hourlyMin * 60000));
   if (hours > s.hoursDone && left > 0) { s.hoursDone = hours; playSound("hourly"); }
   if (left <= 0) endSession(true);
 }
-
-// Tap the camera to peek at the timer
-let peekTimer = null;
-$("session").addEventListener("click", (e) => {
-  if (e.target.closest("#stopBtn")) return;
-  $("peek").hidden = false; clearTimeout(peekTimer);
-  peekTimer = setTimeout(() => { $("peek").hidden = true; }, 4000);
-});
 
 // ===== Start / End =====
 async function startSession() {
@@ -297,13 +349,15 @@ async function startSession() {
   const totalMs = selectedMin * 60000;
   s = { totalMs, endAt: Date.now() + totalMs, alarmOn: false, alarmSince: 0, alarmMs: 0, eyesSince: null, okSince: null,
     absentSince: null, a2: false, a30: false, hides: [], holds: {}, fired: {}, lastFire: {},
+    target: null, box: null, pct: null, fd: 0, baseProg: store.get("fg_progress", { xp: 0, mins: 0 }),
+    accent: getComputedStyle(document.documentElement).getPropertyValue("--b").trim() || "#35c4ff",
     talkT: [], mouthOpen: false, lookT: [], lastSide: 0, candSide: 0, candSince: 0,
     sm: {}, calib: {}, base: {}, calibN: 0, calibDone: false, frame: 0, phoneSince: null,
     distractions: 0, distractRun: 0, hoursDone: 0,
     checkTimer: setInterval(check, 1000 / CONFIG.checksPerSecond), tickTimer: setInterval(tick, 250) };
-  $("setup").classList.remove("active"); $("peek").hidden = true; $("session").hidden = false;
+  $("setup").classList.remove("active"); $("session").hidden = false;
   try { await document.documentElement.requestFullscreen?.(); } catch {}
-  keepAwake(); tick();
+  keepAwake(); tick(); requestAnimationFrame(drawLoop);
 }
 
 function endSession(completed) {
@@ -314,7 +368,7 @@ function endSession(completed) {
 
   const elapsed = Math.min(s.totalMs, s.totalMs - Math.max(0, s.endAt - Date.now()));
   const focusMs = Math.max(0, elapsed - s.alarmMs), focusMin = Math.floor(focusMs / 60000);
-  const gained = Math.max(0, focusMin * 10 - s.distractions * 5) + (completed ? 50 : 0);
+  const gained = Math.max(0, Math.floor(focusMs / 6000) - s.distractions * 5) + (completed ? 50 : 0);
   const prog = store.get("fg_progress", { xp: 0, mins: 0 });
   const before = levelOf(prog.xp);
   prog.xp += gained; prog.mins += focusMin; store.set("fg_progress", prog);
