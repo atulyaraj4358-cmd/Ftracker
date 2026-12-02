@@ -11,29 +11,35 @@ const CONFIG = {
   awayLook: 0.3, awayLookSec: 6,
   phoneScore: 0.45, phoneSeenMs: 900,
   sillySec: 0.5, proudSec: 1.5, proudPitch: -0.06,
-  distractTrigger: 3, hourlyMin: 60, cooldownSec: 25, cooldownByKey: { hide: 4 }
+  distractTrigger: 3, screenSec: 5, screenPitch: 0.08, screenEyeDown: 0.25, stillVar: 0.0008, gazeVar: 0.03, hourlyMin: 60, cooldownSec: 25, cooldownByKey: { hide: 4 }
 };
 
 const SOUNDS = {
   away30: "sounds/away30.mp3", hide: "sounds/hide.mp3", talking: "sounds/talking.mp3",
   away2: "sounds/away2.mp3", laugh: "sounds/laugh.mp3", hourly: "sounds/hourly.mp3",
-  lookaround: "sounds/lookaround.mp3",
-  phone: "sounds/zoneout.mp3",        // phone seen -> sound 9
-  zoneout: "sounds/zoneout.mp3",      // sound 9
-  distracted: "sounds/phone.mp3",     // any other distraction (turned away) -> sound 8
-  silly: "sounds/silly.mp3", distract3: "sounds/distract3.mp3", proud: "sounds/proud.mp3"
+  lookaround: ["sounds/lookaround.mp3", "sounds/america.mp3"],
+  phone: "sounds/zoneout.mp3",
+  zoneout: ["sounds/zoneout.mp3", "sounds/depression.mp3", "sounds/lekin.mp3"],
+  distracted: "sounds/phone.mp3",
+  silly: "sounds/silly.mp3",
+  distract3: ["sounds/distract3.mp3", "sounds/gareeb.mp3"],
+  proud: ["sounds/proud.mp3", "sounds/happy.mp3"],
+  start: "sounds/start.mp3", click: "sounds/click.mp3", calibrated: "sounds/calibrated.mp3",
+  levelup: "sounds/levelup.mp3", sleepy: "sounds/sleepy.mp3", back: "sounds/back.mp3",
+  beautiful: "sounds/beautiful.mp3", namaste: "sounds/namaste.mp3", screen: "sounds/screen.mp3"
 };
-const LABELS = { away30: "30 min away", hide: "Hiding face", talking: "Talking", away2: "2 min away", laugh: "Laughing", hourly: "1 hour done", lookaround: "Looking around", phone: "Phone seen", zoneout: "Zoning out", distracted: "Distracted", silly: "Silly face", distract3: "3 distractions", proud: "Proud / complete" };
-const DISTRACTIONS = ["hide", "talking", "away2", "laugh", "lookaround", "phone", "zoneout", "distracted", "silly"];
+const LABELS = { away30: "30 min away", hide: "Hiding face", talking: "Talking", away2: "2 min away", laugh: "Laughing", hourly: "1 hour done", lookaround: "Looking around", phone: "Phone seen", zoneout: "Zoning out", distracted: "Distracted", silly: "Silly face", distract3: "3 distractions", proud: "Proud / complete", start: "Session start", click: "Face locked", calibrated: "Calibrated", levelup: "Level up!", sleepy: "Eyes closed", back: "Welcome back", beautiful: "Looking good", namaste: "Namaste", screen: "Staring at screen" };
+const DISTRACTIONS = ["hide", "talking", "away2", "laugh", "lookaround", "phone", "zoneout", "distracted", "silly", "beautiful", "screen"];
 
 const MP = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
 const FACE_MODEL = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task";
 const DET_MODEL = "https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite";
+const HAND_MODEL = "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task";
 const OBJ_MODEL = "https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite";
 
 const $ = (id) => document.getElementById(id);
 const screens = { setup: $("setup"), summary: $("summary") };
-let selectedMin = 120, landmarker = null, objDet = null, faceDet = null, stream = null, wakeLock = null, s = null;
+let selectedMin = 120, landmarker = null, objDet = null, faceDet = null, handDet = null, stream = null, wakeLock = null, s = null;
 
 function show(name) { Object.entries(screens).forEach(([k, el]) => el.classList.toggle("active", k === name)); }
 
@@ -79,14 +85,15 @@ const player = new Audio(); player.preload = "auto";
 let queue = [], busy = false;
 function playNext() {
   if (busy || !queue.length) return;
-  busy = true; player.src = SOUNDS[queue.shift()]; player.currentTime = 0;
-  player.play().catch((e) => { busy = false; $("setupError").textContent = `Sound failed (${e.name}): ${player.getAttribute("src")}`; playNext(); });
+  busy = true; const v = SOUNDS[queue.shift()]; player.src = Array.isArray(v) ? v[Math.floor(Math.random() * v.length)] : v; player.currentTime = 0;
+  player.play().catch((e) => { busy = false; if (e.name === "AbortError") return; $("setupError").textContent = `Sound failed (${e.name}): ${player.getAttribute("src")}`; playNext(); });
 }
 player.addEventListener("ended", () => { busy = false; playNext(); });
 player.addEventListener("error", () => { busy = false; $("setupError").textContent = `Sound file missing: ${player.getAttribute("src")}`; playNext(); });
+function silence() { queue = []; busy = false; player.pause(); try { player.currentTime = 0; } catch {} }
 function playSound(key, urgent) {
   if (urgent) { queue = []; busy = false; player.pause(); queue.push(key); playNext(); return; }
-  if (queue.length < 2) { queue.push(key); playNext(); }
+  if (queue.length < 4) { queue.push(key); playNext(); }
 }
 for (const key of Object.keys(SOUNDS)) {
   const b = document.createElement("button"); b.type = "button"; b.textContent = LABELS[key];
@@ -104,7 +111,7 @@ function beepOnce() {
 function startAlarm() {
   if (s.alarmOn) return;
   s.alarmOn = true; s.alarmSince = performance.now();
-  if (beepCtx) { beepCtx.resume(); beepOnce(); beepTimer = setInterval(beepOnce, 500); }
+  playSound("sleepy", true); beepTimer = setInterval(() => playSound("sleepy", true), 6000);
 }
 function stopAlarm() {
   if (!s || !s.alarmOn) return;
@@ -117,11 +124,16 @@ async function loadModels() {
   if (landmarker) return;
   const mod = await import(`${MP}/vision_bundle.mjs`);
   const fileset = await mod.FilesetResolver.forVisionTasks(`${MP}/wasm`);
+  loadStep("Loading face model…", 50);
   const make = (Cls, path, extra) => async (delegate) => Cls.createFromOptions(fileset, { baseOptions: { modelAssetPath: path, delegate }, runningMode: "VIDEO", ...extra });
   const face = make(mod.FaceLandmarker, FACE_MODEL, { numFaces: 1, outputFaceBlendshapes: true, minFaceDetectionConfidence: 0.65, minFacePresenceConfidence: 0.65, minTrackingConfidence: 0.65 });
   try { landmarker = await face("GPU"); } catch { landmarker = await face("CPU"); }
+  loadStep("Loading face detector…", 68);
   try { faceDet = await make(mod.FaceDetector, DET_MODEL, { minDetectionConfidence: 0.5 })("CPU"); } catch { faceDet = null; }
+  loadStep("Loading phone & hand detection…", 82);
   try { objDet = await make(mod.ObjectDetector, OBJ_MODEL, { scoreThreshold: CONFIG.phoneScore, categoryAllowlist: ["cell phone"] })("CPU"); } catch { objDet = null; }
+  try { handDet = await make(mod.HandLandmarker, HAND_MODEL, { numHands: 2 })("CPU"); } catch { handDet = null; }
+  loadStep("Almost ready…", 95);
 }
 async function startCamera() {
   stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "user", width: { ideal: 1280 }, height: { ideal: 720 } }, audio: false });
@@ -151,6 +163,7 @@ function renderHud() {
   const xp = s.baseProg.xp + gain, lv = levelOf(xp), lo = (lv - 1) ** 2 * 100, hi = lv ** 2 * 100;
   $("hRank").textContent = RANKS[Math.min(lv - 1, RANKS.length - 1)];
   $("hLvl").textContent = `Lv ${lv}`;
+  if (lv > s.lastLv) { s.lastLv = lv; playSound("levelup"); }
   $("hGain").textContent = `+${gain} XP`;
   $("hXpFill").style.width = `${((xp - lo) / (hi - lo)) * 100}%`;
   $("hXpText").textContent = `${xp} / ${hi} XP`;
@@ -204,11 +217,16 @@ function hold(key, cond, sec, now) {
   return false;
 }
 
+const avg = (a) => a.reduce((x, y) => x + y, 0) / (a.length || 1);
+const variance = (a) => { const m = avg(a); return avg(a.map((x) => (x - m) ** 2)); };
+
 // ===== Main check =====
 function check() {
   const video = $("video");
   if (!landmarker || video.readyState < 2) return;
   const now = performance.now();
+
+  if (handDet && s.calibDone && ++s.hf % 2 === 0) handleHands(now, video);
 
   if (objDet && s.calibDone && ++s.frame % 4 === 0) {
     let seen = false;
@@ -225,6 +243,24 @@ function check() {
   onPresent(now, res);
 }
 
+function handleHands(now, video) {
+  let r; try { r = handDet.detectForVideo(video, now); } catch { return; }
+  const hs = r.landmarks || [], tg = s.target;
+  const up = (h) => h[12].y < h[0].y - 0.06;
+  const nam = hs.length === 2 && Math.hypot(hs[0][9].x - hs[1][9].x, hs[0][9].y - hs[1][9].y) < 0.14 && hs.every(up);
+  if (hold("namaste", nam, 1, now)) fire("namaste");
+  if (!tg) return;
+  const w = tg.x1 - tg.x0, ht = tg.y1 - tg.y0, cx = (tg.x0 + tg.x1) / 2;
+  let hair = false, salute = false;
+  for (const hd of hs) {
+    const p = hd[9], dx = Math.abs(p.x - cx);
+    if (p.y < tg.y0 + 0.02 * ht && p.y > tg.y0 - 0.6 * ht && dx < w) hair = true;
+    else if (hs.length === 1 && p.y < tg.y0 + 0.4 * ht && dx > w * 0.35 && dx < w) salute = true;
+  }
+  if (hold("hair", hair, 1.5, now)) fire("beautiful");
+  if (hold("salute", salute, 1, now)) fire("namaste");
+}
+
 function onAbsent(now) {
   s.target = null; s.pct = null; setStatus("Face not visible", true);
   s.eyesSince = null; s.okSince = null; s.holds = {}; s.fired = {};
@@ -235,10 +271,11 @@ function onAbsent(now) {
   else if (secs >= CONFIG.away2MinSeconds) { if (!s.a2) { s.a2 = true; fire("away2"); } }
 }
 
-const KEYS = ["blink", "smile", "jaw", "lookUp", "tongue", "puff", "asym", "gazeX", "pitch", "yaw"];
+const KEYS = ["lookDown", "blink", "smile", "jaw", "lookUp", "tongue", "puff", "asym", "gazeX", "pitch", "yaw"];
 
 function onPresent(now, res) {
-  if (s.absentSince) { s.absentSince = null; s.a2 = false; s.a30 = false; s.hideFired = false; }
+  if (!s.firstSeen) { s.firstSeen = true; playSound("click"); }
+  if (s.absentSince) { if (s.a2) playSound("back"); s.absentSince = null; s.a2 = false; s.a30 = false; s.hideFired = false; }
 
   const lm = res.faceLandmarks[0];
   const cats = res.faceBlendshapes?.[0]?.categories || [];
@@ -252,6 +289,7 @@ function onPresent(now, res) {
     blink: (b("eyeBlinkLeft") + b("eyeBlinkRight")) / 2,
     smile: (b("mouthSmileLeft") + b("mouthSmileRight")) / 2,
     jaw: b("jawOpen"),
+    lookDown: (b("eyeLookDownLeft") + b("eyeLookDownRight")) / 2,
     lookUp: (b("eyeLookUpLeft") + b("eyeLookUpRight")) / 2,
     tongue: b("tongueOut"), puff: b("cheekPuff"),
     asym: Math.abs(b("mouthSmileLeft") - b("mouthSmileRight")),
@@ -266,7 +304,7 @@ function onPresent(now, res) {
   if (!s.calibDone) {
     setStatus("Calibrating — look straight at the camera");
     for (const k of KEYS) s.calib[k] = (s.calib[k] || 0) + s.sm[k];
-    if (++s.calibN >= CONFIG.calibFrames) { for (const k of KEYS) s.base[k] = s.calib[k] / s.calibN; s.calibDone = true; }
+    if (++s.calibN >= CONFIG.calibFrames) { for (const k of KEYS) s.base[k] = s.calib[k] / s.calibN; s.calibDone = true; playSound("calibrated"); }
     return;
   }
   const d = {}; for (const k of KEYS) d[k] = s.sm[k] - s.base[k];
@@ -308,6 +346,11 @@ function onPresent(now, res) {
   s.lookT = s.lookT.filter((t) => now - t < CONFIG.lookAroundWindowSec * 1000);
   if (s.lookT.length >= CONFIG.lookAroundMoves) { s.lookT = []; fire("lookaround"); }
 
+  // Staring down at a screen without moving
+  s.hist.push({ y: d.yaw, p: d.pitch, g: d.gazeX }); if (s.hist.length > 32) s.hist.shift();
+  const calm = s.hist.length >= 32 && variance(s.hist.map((a) => a.y)) < CONFIG.stillVar && variance(s.hist.map((a) => a.p)) < CONFIG.stillVar && variance(s.hist.map((a) => a.g)) < CONFIG.gazeVar;
+  if (hold("screen", d.pitch > CONFIG.screenPitch && d.lookDown > CONFIG.screenEyeDown && calm, CONFIG.screenSec, now)) fire("screen");
+
   // Turned away for a long time
   if (hold("away", Math.abs(d.yaw) > CONFIG.awayLook, CONFIG.awayLookSec, now)) fire("distracted");
   debug(d);
@@ -333,14 +376,34 @@ function tick() {
 }
 
 // ===== Start / End =====
+const TIPS = ["Keep your face well lit for better detection", "Look straight at the camera for the first 3 seconds", "Cover your face and a sound will play instantly", "Every focused minute earns you XP", "Distractions cost you XP, stay locked in"];
+let loadCur = 0, loadTarget = 0, loadStart = 0, loadTimer = null;
+function loadStep(msg, pct) { if (msg) $("loadText").textContent = msg; if (pct) loadTarget = Math.max(loadTarget, pct); }
+function loaderOn() {
+  loadCur = 0; loadTarget = 8; loadStart = performance.now(); let n = 0;
+  $("loader").hidden = false; $("loadTip").textContent = TIPS[0];
+  loadTimer = setInterval(() => {
+    loadCur += (loadTarget - loadCur) * 0.12;
+    $("loadPct").textContent = `${Math.round(loadCur)}%`; $("loadFill").style.width = `${loadCur}%`;
+    $("loadTime").textContent = `${((performance.now() - loadStart) / 1000).toFixed(1)}s`;
+    if (++n % 28 === 0) $("loadTip").textContent = TIPS[(n / 28) % TIPS.length];
+  }, 100);
+}
+function loaderOff() { clearInterval(loadTimer); $("loader").hidden = true; }
+
 async function startSession() {
   $("setupError").textContent = "";
   const btn = $("startBtn"); btn.disabled = true; btn.textContent = "Loading camera…";
-  try { player.src = SOUNDS.proud; player.muted = true; await player.play(); player.pause(); player.muted = false; busy = false; } catch { player.muted = false; }
+  try { player.src = "sounds/proud.mp3"; player.muted = true; await player.play(); player.pause(); player.muted = false; busy = false; } catch { player.muted = false; }
   try { beepCtx = beepCtx || new (window.AudioContext || window.webkitAudioContext)(); await beepCtx.resume(); } catch {}
-  try { await Promise.all([loadModels(), startCamera()]); }
+  loaderOn(); loadStep("Starting camera…", 10);
+  try {
+    const cam = startCamera().then(() => loadStep(null, 40));
+    await Promise.all([cam, loadModels()]);
+    loadStep("Almost ready…", 100); await new Promise((r) => setTimeout(r, 500));
+  }
   catch (err) {
-    stopCamera();
+    stopCamera(); loaderOff();
     $("setupError").textContent = err.name === "NotAllowedError" ? "Allow camera access to continue." : "Could not load the camera or models. Check your internet and open the page via localhost or https.";
     btn.disabled = false; btn.textContent = "Start studying"; return;
   }
@@ -349,20 +412,21 @@ async function startSession() {
   const totalMs = selectedMin * 60000;
   s = { totalMs, endAt: Date.now() + totalMs, alarmOn: false, alarmSince: 0, alarmMs: 0, eyesSince: null, okSince: null,
     absentSince: null, a2: false, a30: false, hides: [], holds: {}, fired: {}, lastFire: {},
+    hist: [], hf: 0, firstSeen: false, lastLv: levelOf(store.get("fg_progress", { xp: 0, mins: 0 }).xp),
     target: null, box: null, pct: null, fd: 0, baseProg: store.get("fg_progress", { xp: 0, mins: 0 }),
     accent: getComputedStyle(document.documentElement).getPropertyValue("--b").trim() || "#35c4ff",
     talkT: [], mouthOpen: false, lookT: [], lastSide: 0, candSide: 0, candSince: 0,
     sm: {}, calib: {}, base: {}, calibN: 0, calibDone: false, frame: 0, phoneSince: null,
     distractions: 0, distractRun: 0, hoursDone: 0,
     checkTimer: setInterval(check, 1000 / CONFIG.checksPerSecond), tickTimer: setInterval(tick, 250) };
-  $("setup").classList.remove("active"); $("session").hidden = false;
+  $("setup").classList.remove("active"); $("session").hidden = false; loaderOff(); playSound("start");
   try { await document.documentElement.requestFullscreen?.(); } catch {}
   keepAwake(); tick(); requestAnimationFrame(drawLoop);
 }
 
 function endSession(completed) {
   if (!s) return;
-  clearInterval(s.checkTimer); clearInterval(s.tickTimer); stopAlarm(); stopCamera();
+  clearInterval(s.checkTimer); clearInterval(s.tickTimer); stopAlarm(); stopCamera(); silence();
   if (wakeLock) { wakeLock.release().catch(() => {}); wakeLock = null; }
   if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
 
@@ -385,4 +449,4 @@ function endSession(completed) {
 
 $("startBtn").addEventListener("click", startSession);
 $("stopBtn").addEventListener("click", () => endSession(false));
-$("againBtn").addEventListener("click", () => show("setup"));
+$("againBtn").addEventListener("click", () => { silence(); show("setup"); });
