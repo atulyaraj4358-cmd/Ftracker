@@ -54,10 +54,19 @@
         </div>
       </div>
 
-      <details class="glass block">
-        <summary>Test sounds</summary>
-        <div class="tests" id="soundTests"></div>
-      </details>
+      <div class="glass block">
+        <h3>Today</h3>
+        <div class="goal">
+          <div class="ring" id="goalRing"><b id="goalNum">0</b><small>min</small></div>
+          <div class="goal-info">
+            <span id="goalText">Goal 120 min</span>
+            <div class="goal-btns"><button type="button" id="goalMinus">-30</button><button type="button" id="goalPlus">+30</button></div>
+            <span id="streak">0 day streak</span>
+          </div>
+        </div>
+        <div class="week" id="week"></div>
+        <div class="badges" id="badges"></div>
+      </div>
       <label class="check"><input type="checkbox" id="debugOn"> Show debug values</label>
 
       <button type="button" class="primary" id="startBtn">Start studying</button>
