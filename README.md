@@ -2,6 +2,8 @@
 
 A study tracker that watches you through the camera and plays a sound when you get distracted. Put your phone on the desk facing you, start a focus timer, and study.
 
+This was the website link:-"https://atulyaraj4358-cmd.github.io/Ftracker/"
+
 Built with plain HTML, CSS and JavaScript. Face, hand and phone detection run in the browser with MediaPipe, so no video leaves your device.
 
 ## Features
