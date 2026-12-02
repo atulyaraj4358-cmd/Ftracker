@@ -1,74 +1,85 @@
 <!DOCTYPE html>
-<html lang="hi">
+<html lang="en" data-theme="aurora">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#161a2e">
-  <title>Padhai Tracker</title>
+  <title>Focus Glass</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,600;12..96,800&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
+  <div class="bg" aria-hidden="true"><i></i><i></i><i></i></div>
+
   <main id="app">
     <section id="setup" class="screen active">
-      <h1>Padhai Tracker</h1>
-      <p class="lead">Phone table pe rakho, camera chehre ki taraf. Hasoge, idhar-udhar dekhoge, phone chalaoge ya uth jaoge to alag-alag sound bajegi.</p>
+      <div class="glass xp">
+        <div class="xp-top"><b id="rank">Rookie</b><span id="lvl">Lv 1</span></div>
+        <div class="xp-bar"><div id="xpFill"></div></div>
+        <small id="xpText">0 / 100 XP</small>
+        <small id="totalStudy">0 min studied in total</small>
+      </div>
 
-      <fieldset>
-        <legend>Focus time</legend>
+      <h1>Focus Glass</h1>
+      <p class="lead">Put your phone on the desk facing you. Look straight at the camera for the first 3 seconds.</p>
+
+      <div class="glass block">
+        <h3>Focus time</h3>
         <div class="chips" id="durations">
           <button type="button" class="chip" data-min="30">30 min</button>
-          <button type="button" class="chip" data-min="60">1 ghanta</button>
-          <button type="button" class="chip selected" data-min="120">2 ghante</button>
-          <button type="button" class="chip" data-min="180">3 ghante</button>
+          <button type="button" class="chip" data-min="60">1 hr</button>
+          <button type="button" class="chip selected" data-min="120">2 hr</button>
+          <button type="button" class="chip" data-min="180">3 hr</button>
         </div>
-        <label class="custom">
-          Ya apna time (minutes mein)
-          <input type="number" id="customMin" min="1" max="720" inputmode="numeric" placeholder="jaise 90">
-        </label>
-      </fieldset>
+        <input type="number" id="customMin" min="1" max="720" inputmode="numeric" placeholder="Custom minutes">
+      </div>
 
-      <details>
-        <summary>Sounds test karo</summary>
+      <div class="glass block">
+        <h3>Theme</h3>
+        <div class="themes" id="themes">
+          <button type="button" data-t="aurora" style="--s:#7c6cff" aria-label="Aurora"></button>
+          <button type="button" data-t="sunset" style="--s:#ff7a59" aria-label="Sunset"></button>
+          <button type="button" data-t="ocean" style="--s:#1fc8db" aria-label="Ocean"></button>
+          <button type="button" data-t="mint" style="--s:#3ddc97" aria-label="Mint"></button>
+          <button type="button" data-t="rose" style="--s:#ff5fa2" aria-label="Rose"></button>
+        </div>
+      </div>
+
+      <details class="glass block">
+        <summary>Test sounds</summary>
         <div class="tests" id="soundTests"></div>
       </details>
+      <label class="check"><input type="checkbox" id="debugOn"> Show debug values</label>
 
-      <label class="check"><input type="checkbox" id="debugOn"> Debug numbers dikhao (tuning ke liye)</label>
-
-      <button type="button" class="primary" id="startBtn">Padhai shuru karo</button>
+      <button type="button" class="primary" id="startBtn">Start studying</button>
       <p class="error" id="setupError" role="alert"></p>
     </section>
 
-    <section id="session" class="screen">
-      <p class="status" id="status" aria-live="polite">Camera start ho raha hai…</p>
-      <div class="time" id="timeLeft">00:00:00</div>
-      <div class="bar"><div class="bar-fill" id="barFill"></div></div>
-      <div class="stats">
-        <div><span id="alarmCount">0</span><small>distract hue</small></div>
-        <div><span id="focusPct">100%</span><small>focus raha</small></div>
-      </div>
-      <div class="cam"><video id="video" playsinline muted></video></div>
-      <pre id="debug" class="debug" hidden></pre>
-      <button type="button" class="ghost" id="stopBtn">Session band karo</button>
-    </section>
-
     <section id="summary" class="screen">
-      <h2 id="sumTitle">Session khatam</h2>
-      <dl class="sum">
-        <div><dt>Poora time</dt><dd id="sumTotal">-</dd></div>
-        <div><dt>Focus time</dt><dd id="sumFocus">-</dd></div>
-        <div><dt>Distract hue</dt><dd id="sumAlarms">-</dd></div>
-      </dl>
-      <button type="button" class="primary" id="againBtn">Naya session</button>
+      <div class="glass block">
+        <h2 id="sumTitle">Session complete</h2>
+        <dl class="sum">
+          <div><dt>Total time</dt><dd id="sumTotal">-</dd></div>
+          <div><dt>Focused</dt><dd id="sumFocus">-</dd></div>
+          <div><dt>Distractions</dt><dd id="sumAlarms">-</dd></div>
+          <div><dt>XP earned</dt><dd id="sumXp">-</dd></div>
+        </dl>
+        <p id="levelUp" class="levelup" hidden></p>
+      </div>
+      <button type="button" class="primary" id="againBtn">Back home</button>
     </section>
   </main>
 
-  <div id="alarm" class="alarm" aria-live="assertive" hidden>
-    <p>Aankhein kholo!</p>
-    <small>Aankhein khol ke camera ki taraf dekho, alarm band ho jayega.</small>
-  </div>
+  <!-- Camera screen: camera only. Tap the screen to peek at the timer. -->
+  <section id="session" hidden>
+    <video id="video" playsinline muted></video>
+    <div id="peek" class="glass" hidden>
+      <span id="timeLeft">00:00:00</span>
+      <button type="button" id="stopBtn">End</button>
+    </div>
+  </section>
+  <pre id="debug" class="debug" hidden></pre>
 
   <script src="script.js"></script>
 </body>
