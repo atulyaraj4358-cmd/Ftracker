@@ -71,10 +71,19 @@
     </section>
   </main>
 
-  <!-- Camera screen: camera only. Tap the screen to peek at the timer. -->
+  <!-- Camera screen -->
   <section id="session" hidden>
-    <video id="video" playsinline muted></video>
-    <div id="peek" class="glass" hidden>
+    <div id="stage">
+      <video id="video" playsinline muted></video>
+      <canvas id="overlay"></canvas>
+    </div>
+    <div id="hud" class="glass">
+      <div class="hud-top"><b id="hRank">Rookie</b><span id="hLvl">Lv 1</span><em id="hGain">+0 XP</em></div>
+      <div class="xp-bar"><div id="hXpFill"></div></div>
+      <small id="hXpText">0 / 100 XP</small>
+    </div>
+    <div id="statusPill" class="glass"><i class="dot"></i><span id="status">Calibrating…</span></div>
+    <div id="peek" class="glass">
       <span id="timeLeft">00:00:00</span>
       <button type="button" id="stopBtn">End</button>
     </div>
