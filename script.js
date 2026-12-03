@@ -11,7 +11,7 @@ const CONFIG = {
   awayLook: 0.3, awayLookSec: 6,
   phoneScore: 0.3, phoneSeenMs: 600,
   sillySec: 0.5, proudSec: 1.5, proudPitch: -0.06,
-  distractTrigger: 3, screenSec: 5, screenPitch: 0.08, screenEyeDown: 0.25, stillVar: 0.0008, gazeVar: 0.03, hourlyMin: 60, cooldownSec: 25, cooldownByKey: { hide: 4, motivation: 60 }, downPitch: 0.05, downEye: 0.25, downAway2Seconds: 600, raiseDelta: 0.07
+  distractTrigger: 3, screenSec: 5, screenPitch: 0.08, screenEyeDown: 0.25, stillVar: 0.0008, gazeVar: 0.03, hourlyMin: 60, cooldownSec: 25, cooldownByKey: { hide: 4, motivation: 60 }, downPitch: 0.05, downEye: 0.25, downAway2Seconds: 600, raiseDelta: 0.07, raiseDeltaNoPose: 0.15, pitchSign: 1
 };
 
 const SOUNDS = {
@@ -35,11 +35,12 @@ const MP = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
 const FACE_MODEL = "https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task";
 const DET_MODEL = "https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite";
 const HAND_MODEL = "https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task";
+const POSE_MODEL = "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task";
 const OBJ_MODEL = "https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/float16/1/efficientdet_lite0.tflite";
 
 const $ = (id) => document.getElementById(id);
 const screens = { setup: $("setup"), summary: $("summary") };
-let selectedMin = 120, landmarker = null, objDet = null, faceDet = null, handDet = null, stream = null, wakeLock = null, s = null;
+let selectedMin = 120, landmarker = null, objDet = null, faceDet = null, handDet = null, poseDet = null, stream = null, wakeLock = null, s = null;
 
 function show(name) { Object.entries(screens).forEach(([k, el]) => el.classList.toggle("active", k === name)); }
 
@@ -175,6 +176,7 @@ async function loadModels() {
   loadStep("Loading phone & hand detection…", 82);
   try { objDet = await make(mod.ObjectDetector, OBJ_MODEL, { scoreThreshold: CONFIG.phoneScore, categoryAllowlist: ["cell phone"] })("CPU"); } catch { objDet = null; }
   try { handDet = await make(mod.HandLandmarker, HAND_MODEL, { numHands: 2 })("CPU"); } catch { handDet = null; }
+  try { poseDet = await make(mod.PoseLandmarker, POSE_MODEL, { numPoses: 1 })("CPU"); } catch { poseDet = null; }
   loadStep("Almost ready…", 95);
 }
 async function startCamera() {
@@ -262,7 +264,7 @@ function fire(key) {
   const now = performance.now();
   const cd = (CONFIG.cooldownByKey[key] ?? CONFIG.cooldownSec) * 1000;
   if (s.lastFire[key] && now - s.lastFire[key] < cd) return;
-  s.lastFire[key] = now; playSound(key, key === "hide");
+  s.lastFire[key] = now; playSound(key, key === "hide" || key === "motivation");
   setStatus(LABELS[key], true, 3000);
   if (DISTRACTIONS.includes(key)) {
     s.distractions++; s.distractRun++;
@@ -288,6 +290,7 @@ function check() {
   const now = performance.now();
 
   if (handDet && s.calibDone && ++s.hf % 2 === 0) handleHands(now, video);
+  if (poseDet && s.calibDone && ++s.pf % 4 === 0) handlePose(now, video);
 
   if (objDet && s.calibDone && ++s.frame % 2 === 0) {
     let seen = false;
@@ -299,6 +302,14 @@ function check() {
   const res = landmarker.detectForVideo(video, now);
   if (!res.faceLandmarks || !res.faceLandmarks.length) return onAbsent(now);
   onPresent(now, res);
+}
+
+function handlePose(now, video) {
+  let r; try { r = poseDet.detectForVideo(video, now); } catch { return; }
+  const p = r.landmarks?.[0]; if (!p) return;
+  const sw = Math.abs(p[11].x - p[12].x); if (sw < 0.05) return;
+  const out = (sh, el) => Math.abs(el.x - sh.x) > 0.7 * sw && Math.abs(el.y - sh.y) < 0.9 * sw;
+  if (out(p[11], p[13]) && out(p[12], p[14])) s.armsOutAt = now;
 }
 
 function handleHands(now, video) {
@@ -359,7 +370,7 @@ function onPresent(now, res) {
     tongue: b("tongueOut"), puff: b("cheekPuff"),
     asym: Math.abs(b("mouthSmileLeft") - b("mouthSmileRight")),
     gazeX: (b("eyeLookInLeft") + b("eyeLookOutRight")) - (b("eyeLookOutLeft") + b("eyeLookInRight")),
-    pitch: (nose.y - eyeMidY) / (chin.y - eyeMidY),
+    pitch: CONFIG.pitchSign * (nose.y - eyeMidY) / (chin.y - eyeMidY),
     yaw: (nose.x - (le.x + re.x) / 2) / Math.abs(re.x - le.x)
   };
   // smoothing cuts jitter and false triggers
@@ -381,8 +392,8 @@ function onPresent(now, res) {
   s.pitchHist.push({ t: now, p: d.pitch, jump: prev && now - prev.t < 250 ? Math.abs(d.pitch - prev.p) : 0 });
   while (s.pitchHist.length && now - s.pitchHist[0].t > 6000) s.pitchHist.shift();
   const top = s.pitchHist.reduce((a, h) => (h.p > a.p ? h : a), s.pitchHist[0]);
-  const slowRaise = top.p > CONFIG.downPitch - 0.01 && top.p - d.pitch > CONFIG.raiseDelta && now - top.t >= 1200 && s.pitchHist.every((h) => h.jump < 0.03);
-  if (slowRaise && now - s.handLowAt < 3000) { s.pitchHist = []; fire("motivation"); }
+  const slowRaise = top.p > CONFIG.downPitch - 0.01 && top.p - d.pitch > (poseDet ? CONFIG.raiseDelta : CONFIG.raiseDeltaNoPose) && now - top.t >= 1200 && s.pitchHist.every((h) => h.jump < 0.03);
+  if (slowRaise && (!poseDet || now - s.armsOutAt < 5000)) { s.pitchHist = []; fire("motivation"); }
 
   // Eyes closed (not while laughing/squinting)
   if (d.blink > CONFIG.blinkDelta && smile < CONFIG.laughSmile) {
@@ -492,7 +503,7 @@ async function startSession() {
   const totalMs = selectedMin * 60000;
   s = { totalMs, endAt: Date.now() + totalMs, alarmOn: false, alarmSince: 0, alarmMs: 0, eyesSince: null, okSince: null,
     absentSince: null, a2: false, a30: false, hides: [], holds: {}, fired: {}, lastTrue: {}, lastFire: {},
-    hist: [], hf: 0, pitchHist: [], handLowAt: 0, downSeenAt: 0, absentDown: false, lastTarget: null, firstSeen: false, lastLv: levelOf(store.get("fg_progress", { xp: 0, mins: 0 }).xp),
+    hist: [], hf: 0, pitchHist: [], handLowAt: 0, armsOutAt: 0, pf: 0, downSeenAt: 0, absentDown: false, lastTarget: null, firstSeen: false, lastLv: levelOf(store.get("fg_progress", { xp: 0, mins: 0 }).xp),
     target: null, box: null, pct: null, fd: 0, baseProg: store.get("fg_progress", { xp: 0, mins: 0 }),
     accent: getComputedStyle(document.documentElement).getPropertyValue("--b").trim() || "#35c4ff",
     talkT: [], mouthOpen: false, lookT: [], lastSide: 0, candSide: 0, candSince: 0,
