@@ -18,9 +18,9 @@ const SOUNDS = {
   away30: "sounds/away30.mp3", hide: "sounds/hide.mp3", talking: "sounds/talking.mp3",
   away2: "sounds/away2.mp3", laugh: "sounds/laugh.mp3", hourly: "sounds/hourly.mp3",
   lookaround: ["sounds/america.mp3", "sounds/talking.mp3"],
-  phone: "sounds/zoneout.mp3",
+  phone: ["sounds/phone.mp3", "sounds/zoneout.mp3"],   // phone seen: "ale le le" or "something is fishy"
   zoneout: ["sounds/zoneout.mp3", "sounds/depression.mp3", "sounds/lekin.mp3"],
-  distracted: "sounds/phone.mp3",
+  distracted: "sounds/lekin.mp3",
   silly: "sounds/silly.mp3",
   distract3: ["sounds/distract3.mp3", "sounds/gareeb.mp3"],
   proud: ["sounds/proud.mp3", "sounds/happy.mp3"],
@@ -74,10 +74,10 @@ function renderStats() {
   const arr = [];
   for (let i = 6; i >= 0; i--) { const x = new Date(); x.setDate(x.getDate() - i); arr.push({ v: days[dayKey(x)] || 0, l: x.toLocaleDateString("en", { weekday: "narrow" }), t: i === 0 }); }
   const mx = Math.max(goal, ...arr.map((a) => a.v));
-  $("week").innerHTML = arr.map((a) => `<div class="${a.t ? "t" : ""}"><b><i style="height:${Math.max(5, (a.v / mx) * 100)}%"></i></b><small>${a.l}</small></div>`).join("");
+  $("week").innerHTML = arr.map((a, ix) => `<div class="${a.t ? "t" : ""}"><b><i style="--i:${ix};height:${Math.max(5, (a.v / mx) * 100)}%"></i></b><small>${a.l}</small></div>`).join("");
   const lv = levelOf(prog.xp);
   const B = [["🌱", "First step", st.sessions >= 1], ["⏱️", "1 hour", prog.mins >= 60], ["🔥", "3-day streak", streak >= 3], ["💎", "Flawless", st.perfect >= 1], ["🏆", "Goal hit", st.goalDays >= 1], ["🎓", "Level 3", lv >= 3]];
-  $("badges").innerHTML = B.map(([i, n, on]) => `<span class="${on ? "on" : ""}">${i}<small>${n}</small></span>`).join("");
+  $("badges").innerHTML = B.map(([i, n, on], ix) => `<span style="--i:${ix}" class="${on ? "on" : ""}">${i}<small>${n}</small></span>`).join("");
 }
 const setGoal = (delta) => { store.set("fg_goal", Math.min(720, Math.max(30, store.get("fg_goal", 120) + delta))); renderStats(); };
 $("goalPlus").addEventListener("click", () => setGoal(30));
@@ -106,11 +106,17 @@ $("customMin").addEventListener("input", () => {
 
 // ===== Sound player (Web Audio: plays on top of other apps instead of pausing them) =====
 try { if (navigator.audioSession) navigator.audioSession.type = "ambient"; } catch {}
+const prefs = Object.assign({ on: true, vol: 0.8, off: [] }, store.get("fg_audio", {}));
+let master = null;
+const applyVol = () => { if (master) master.gain.value = prefs.on ? prefs.vol : 0; };
 const bufCache = {};
 let queue = [], busy = false, cur = null;
 const STOPPABLE = new Set(["hide", "talking", "away2", "away30", "laugh", "lookaround", "phone", "zoneout", "distracted", "silly", "beautiful", "screen", "distract3", "sleepy"]);
 
-function actx() { beepCtx = beepCtx || new (window.AudioContext || window.webkitAudioContext)(); return beepCtx; }
+function actx() {
+  if (!beepCtx) { beepCtx = new (window.AudioContext || window.webkitAudioContext)(); master = beepCtx.createGain(); master.connect(beepCtx.destination); applyVol(); }
+  return beepCtx;
+}
 async function loadBuf(src) {
   if (bufCache[src]) return bufCache[src];
   const r = await fetch(src);
@@ -125,7 +131,7 @@ async function playNext() {
   const key = queue.shift(), v = SOUNDS[key], src = Array.isArray(v) ? v[Math.floor(Math.random() * v.length)] : v;
   try {
     const c = actx(); if (c.state === "suspended") await c.resume();
-    const node = c.createBufferSource(); node.buffer = await loadBuf(src); node.connect(c.destination);
+    const node = c.createBufferSource(); node.buffer = await loadBuf(src); node.connect(master);
     cur = { key, node };
     node.onended = () => { if (cur && cur.node === node) { cur = null; busy = false; playNext(); } };
     node.start();
@@ -134,10 +140,37 @@ async function playNext() {
 function stopCurrent() { if (cur) { const n = cur.node; cur = null; busy = false; try { n.stop(); } catch {} } }
 function silence() { queue = []; stopCurrent(); }
 function playSound(key, urgent) {
+  if (!prefs.on || prefs.off.includes(key)) return;
   if (cur && cur.key === "motivation" && key !== "motivation") return;   // motivation plays fully
   if (urgent) { queue = []; stopCurrent(); queue.push(key); playNext(); return; }
   if (queue.length < 4) { queue.push(key); playNext(); }
 }
+// ----- Sound controls UI -----
+function syncAudioUI() {
+  const pct = Math.round(prefs.vol * 100);
+  $("soundSwitch").classList.toggle("on", prefs.on); $("soundSwitch").setAttribute("aria-checked", prefs.on);
+  $("vol").value = pct; $("vol").style.setProperty("--v", `${pct}%`); $("volNum").textContent = `${pct}%`;
+  $("volIcon").textContent = !prefs.on || pct === 0 ? "🔇" : pct < 50 ? "🔉" : "🔊";
+  $("muteBtn").textContent = prefs.on ? "🔊" : "🔇";
+  document.querySelectorAll("#swGrid .switch").forEach((b) => b.classList.toggle("on", !prefs.off.includes(b.dataset.k)));
+  applyVol();
+}
+const savePrefs = () => { store.set("fg_audio", prefs); syncAudioUI(); };
+const toggleSound = () => { prefs.on = !prefs.on; if (!prefs.on) silence(); savePrefs(); };
+$("soundSwitch").addEventListener("click", toggleSound);
+$("muteBtn").addEventListener("click", toggleSound);
+$("vol").addEventListener("input", () => { prefs.vol = Number($("vol").value) / 100; savePrefs(); });
+$("vol").addEventListener("change", () => playSound("click"));
+for (const key of Object.keys(LABELS)) {
+  const row = document.createElement("div"); row.className = "sw-item";
+  row.innerHTML = `<span>${LABELS[key]}</span><button type="button" class="switch mini" role="switch" data-k="${key}" aria-label="${LABELS[key]}"><i></i></button>`;
+  row.querySelector("button").addEventListener("click", () => {
+    prefs.off = prefs.off.includes(key) ? prefs.off.filter((k) => k !== key) : [...prefs.off, key]; savePrefs();
+  });
+  $("swGrid").appendChild(row);
+}
+syncAudioUI();
+
 // Focus is back: cut the distraction sound short
 function calmDown() {
   queue = queue.filter((k) => !STOPPABLE.has(k));
@@ -188,6 +221,10 @@ async function keepAwake() { try { wakeLock = await navigator.wakeLock.request("
 document.addEventListener("visibilitychange", () => { if (s && document.visibilityState === "visible") keepAwake(); });
 
 // ===== Helpers =====
+function countUp(el, to, f) {
+  const t0 = performance.now();
+  (function step(n) { const k = Math.min(1, (n - t0) / 900); el.textContent = f(Math.round(to * (1 - (1 - k) ** 3))); if (k < 1) requestAnimationFrame(step); })(t0);
+}
 const pad = (n) => String(n).padStart(2, "0");
 const fmt = (ms) => { const t = Math.max(0, Math.round(ms / 1000)); return `${pad(Math.floor(t / 3600))}:${pad(Math.floor((t % 3600) / 60))}:${pad(t % 60)}`; };
 const fmtShort = (ms) => { const m = Math.round(ms / 60000); return m >= 60 ? `${Math.floor(m / 60)} hr ${m % 60} min` : `${m} min`; };
@@ -207,7 +244,7 @@ function renderHud() {
   const xp = s.baseProg.xp + gain, lv = levelOf(xp), lo = (lv - 1) ** 2 * 100, hi = lv ** 2 * 100;
   $("hRank").textContent = RANKS[Math.min(lv - 1, RANKS.length - 1)];
   $("hLvl").textContent = `Lv ${lv}`;
-  if (lv > s.lastLv) { s.lastLv = lv; playSound("levelup"); }
+  if (lv > s.lastLv) { s.lastLv = lv; playSound("levelup"); $("hud").classList.add("lvl"); setTimeout(() => $("hud").classList.remove("lvl"), 1900); }
   $("hGain").textContent = `+${gain} XP`;
   $("hXpFill").style.width = `${((xp - lo) / (hi - lo)) * 100}%`;
   $("hXpText").textContent = `${xp} / ${hi} XP`;
@@ -245,7 +282,7 @@ function drawLoop() {
     const pad = b.w * 0.08, x = W - (b.x + b.w) - pad, y = b.y - pad * 1.4, w = b.w + pad * 2, h = b.h + pad * 2.4;
     const lw = Math.max(2, W / 240), fs = Math.round(W / 26), lh = fs * 1.7;
     const rr = (X, Y, A, B, R) => { ctx.beginPath(); ctx.roundRect ? ctx.roundRect(X, Y, A, B, R) : ctx.rect(X, Y, A, B); };
-    ctx.lineWidth = lw; ctx.strokeStyle = col; ctx.shadowColor = col; ctx.shadowBlur = lw * 6;
+    ctx.lineWidth = lw; ctx.strokeStyle = col; ctx.shadowColor = col; ctx.shadowBlur = lw * (5 + 3 * Math.sin(now / 280));
     rr(x, y, w, h, w * 0.12); ctx.stroke(); ctx.shadowBlur = 0;
     ctx.font = `700 ${fs}px "Bricolage Grotesque", system-ui, sans-serif`; ctx.textBaseline = "middle";
     const pill = (text, px, py, fill) => {
@@ -488,7 +525,7 @@ function loaderOff() { clearInterval(loadTimer); $("loader").hidden = true; }
 async function startSession() {
   $("setupError").textContent = "";
   const btn = $("startBtn"); btn.disabled = true; btn.textContent = "Loading camera…";
-  try { beepCtx = beepCtx || new (window.AudioContext || window.webkitAudioContext)(); await beepCtx.resume(); } catch {}
+  try { await actx().resume(); } catch {}
   loaderOn(); loadStep("Starting camera…", 10);
   try {
     const cam = startCamera().then(() => loadStep(null, 40));
@@ -532,7 +569,7 @@ function endSession(completed) {
 
   $("sumTitle").textContent = completed ? "Session complete" : "Session ended";
   $("sumTotal").textContent = fmtShort(elapsed); $("sumFocus").textContent = fmtShort(focusMs);
-  $("sumAlarms").textContent = s.distractions; $("sumXp").textContent = `+${gained} XP`;
+  $("sumAlarms").textContent = s.distractions; countUp($("sumXp"), gained, (n) => `+${n} XP`);
   const up = levelOf(prog.xp) > before; $("levelUp").hidden = !up;
   if (up) $("levelUp").textContent = `Level up! You are now Lv ${levelOf(prog.xp)}.`;
   const days = store.get("fg_days", {}), k = dayKey(), st = store.get("fg_stats", { sessions: 0, perfect: 0, goalDays: 0 });

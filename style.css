@@ -245,3 +245,88 @@ details summary { cursor: pointer; font-weight: 600; }
 .splash-rings i { width: calc(var(--lg) * 1.15); height: calc(var(--lg) * 1.15); margin: calc(var(--lg) * -0.575) 0 0 calc(var(--lg) * -0.575); }
 .splash-text { position: absolute; left: 0; right: 0; top: calc(50% + var(--lg) / 2 + 40px); display: flex; flex-direction: column; align-items: center; gap: 14px; }
 @keyframes ringOut { 0% { transform: scale(0.85); opacity: 0.7; } 100% { transform: scale(1.35); opacity: 0; } }
+
+/* ===== Sound controls (liquid glass) ===== */
+.sound-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; }
+.sound-head h3 { margin: 0; }
+.switch { position: relative; width: 56px; height: 32px; flex: none; padding: 0; border-radius: 999px; border: 1px solid var(--edge); cursor: pointer; background: rgba(255,255,255,0.14); box-shadow: inset 0 2px 6px rgba(0,0,0,0.25); transition: background 0.35s, box-shadow 0.35s; }
+.switch i { position: absolute; top: 3px; left: 3px; width: 24px; height: 24px; border-radius: 999px; background: radial-gradient(circle at 30% 25%, #fff, #dfe6ff 70%); box-shadow: 0 3px 10px rgba(0,0,0,0.35); transition: left 0.35s cubic-bezier(0.3, 1.5, 0.5, 1), width 0.2s; }
+.switch:active i { width: 32px; }
+.switch.on { background: linear-gradient(135deg, var(--a), var(--b)); box-shadow: inset 0 1px 0 rgba(255,255,255,0.5), 0 0 18px color-mix(in srgb, var(--b) 55%, transparent); }
+.switch.on i { left: 29px; }
+.switch.on:active i { left: 21px; }
+.switch.mini { width: 46px; height: 26px; }
+.switch.mini i { width: 18px; height: 18px; }
+.switch.mini.on i { left: 23px; }
+.switch.mini:active i { width: 26px; }
+.switch.mini.on:active i { left: 15px; }
+.vol { display: flex; align-items: center; gap: 12px; }
+#volIcon { width: 1.6em; text-align: center; font-size: 1.4rem; }
+.vol b { width: 3.2em; text-align: right; font-variant-numeric: tabular-nums; }
+input[type="range"] { -webkit-appearance: none; appearance: none; flex: 1; height: 34px; background: transparent; --v: 80%; cursor: pointer; }
+input[type="range"]::-webkit-slider-runnable-track { height: 12px; border-radius: 99px; border: 1px solid var(--edge); background: linear-gradient(90deg, var(--a), var(--b)) 0 / var(--v) 100% no-repeat, rgba(255,255,255,0.16); box-shadow: inset 0 2px 5px rgba(0,0,0,0.25); }
+input[type="range"]::-webkit-slider-thumb { -webkit-appearance: none; width: 30px; height: 30px; margin-top: -10px; border-radius: 50%; background: radial-gradient(circle at 30% 25%, #fff, rgba(255,255,255,0.75) 60%, rgba(200,215,255,0.6)); border: 1px solid #fff; box-shadow: 0 4px 14px rgba(0,0,0,0.4), 0 0 18px color-mix(in srgb, var(--b) 60%, transparent); transition: transform 0.2s cubic-bezier(0.3, 1.6, 0.5, 1); }
+input[type="range"]:active::-webkit-slider-thumb { transform: scale(1.25); }
+input[type="range"]::-moz-range-track { height: 12px; border-radius: 99px; border: 1px solid var(--edge); background: rgba(255,255,255,0.16); }
+input[type="range"]::-moz-range-progress { height: 12px; border-radius: 99px; background: linear-gradient(90deg, var(--a), var(--b)); }
+input[type="range"]::-moz-range-thumb { width: 28px; height: 28px; border-radius: 50%; background: #fff; border: 1px solid #fff; box-shadow: 0 4px 14px rgba(0,0,0,0.4); }
+.sounds-list { margin: 14px 0 0; padding: 0; border: 0; }
+.sw-grid { display: grid; margin-top: 8px; }
+.sw-item { display: flex; justify-content: space-between; align-items: center; padding: 9px 2px; border-bottom: 1px solid var(--edge); }
+.mute { font-size: 1.25rem; background: transparent; border: 0; padding: 0 2px; cursor: pointer; color: inherit; transition: transform 0.2s cubic-bezier(0.3, 1.6, 0.5, 1); }
+.mute:active { transform: scale(1.3); }
+
+/* ===== Animations everywhere ===== */
+@property --p { syntax: "<number>"; inherits: false; initial-value: 0; }
+.ring { transition: --p 1.1s cubic-bezier(0.2, 0.8, 0.2, 1); }
+@keyframes screenIn { from { opacity: 0; transform: translateY(16px) scale(0.98); } to { opacity: 1; transform: none; } }
+@keyframes rise { from { opacity: 0; transform: translateY(22px) scale(0.97); } to { opacity: 1; transform: none; } }
+@keyframes pop { 0% { transform: scale(0.7); } 60% { transform: scale(1.18); } 100% { transform: scale(1); } }
+@keyframes sheen { 60%, 100% { transform: translateX(120%); } }
+@keyframes barFlow { to { background-position: -200% 0; } }
+@keyframes grow { from { transform: scaleY(0); } }
+@keyframes dotPulse { 50% { transform: scale(1.4); opacity: 0.7; } }
+@keyframes warnPulse { 50% { box-shadow: 0 0 30px rgba(255,90,80,0.75); } }
+@keyframes dropIn { from { opacity: 0; transform: translateY(-24px); } }
+@keyframes pillIn { from { opacity: 0; transform: translate(-50%, -14px) scale(0.9); } to { opacity: 1; transform: translateX(-50%); } }
+@keyframes peekIn { from { opacity: 0; transform: translate(-50%, 24px); } to { opacity: 1; transform: translateX(-50%); } }
+@keyframes lvlGlow { 30% { box-shadow: 0 0 50px var(--b), inset 0 1px 0 rgba(255,255,255,0.5); transform: scale(1.04); } }
+
+.screen.active { animation: screenIn 0.55s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.screen.active > * { animation: rise 0.65s cubic-bezier(0.2, 0.8, 0.2, 1) both; animation-delay: calc(var(--i, 0) * 70ms); }
+.screen.active > .credit { animation: rise 0.65s cubic-bezier(0.2, 0.8, 0.2, 1) both, floaty 6s ease-in-out infinite; animation-delay: calc(var(--i, 0) * 70ms), 1s; }
+.screen.active > :nth-child(1) { --i: 1; }
+.screen.active > :nth-child(2) { --i: 2; }
+.screen.active > :nth-child(3) { --i: 3; }
+.screen.active > :nth-child(4) { --i: 4; }
+.screen.active > :nth-child(5) { --i: 5; }
+.screen.active > :nth-child(6) { --i: 6; }
+.screen.active > :nth-child(7) { --i: 7; }
+.screen.active > :nth-child(8) { --i: 8; }
+.screen.active > :nth-child(9) { --i: 9; }
+.screen.active > :nth-child(10) { --i: 10; }
+.screen.active > :nth-child(11) { --i: 11; }
+.screen.active > :nth-child(12) { --i: 12; }
+.screen.active > :nth-child(13) { --i: 13; }
+.screen.active > :nth-child(14) { --i: 14; }
+
+.primary { position: relative; overflow: hidden; transition: transform 0.15s, box-shadow 0.3s; }
+.primary::after { content: ""; position: absolute; inset: 0; background: linear-gradient(105deg, transparent 35%, rgba(255,255,255,0.45) 50%, transparent 65%); transform: translateX(-120%); animation: sheen 3.6s ease-in-out 1.2s infinite; pointer-events: none; }
+.primary:active, .chip:active, .ghost:active, .goal-btns button:active { transform: scale(0.95); }
+.chip { transition: transform 0.2s, background 0.3s; }
+.chip.selected { animation: pop 0.4s cubic-bezier(0.3, 1.6, 0.5, 1); }
+.themes button { transition: transform 0.25s cubic-bezier(0.3, 1.6, 0.5, 1), border-color 0.2s; }
+.themes button.on { animation: pop 0.45s cubic-bezier(0.3, 1.6, 0.5, 1); }
+#xpFill, #hXpFill { background: linear-gradient(90deg, var(--a), var(--b), var(--a)); background-size: 200% 100%; animation: barFlow 3s linear infinite; }
+.badges span { animation: pop 0.5s cubic-bezier(0.3, 1.6, 0.5, 1) both; animation-delay: calc(var(--i, 0) * 70ms + 0.3s); }
+.week i { transform-origin: bottom; animation: grow 0.8s cubic-bezier(0.2, 0.8, 0.2, 1) both; animation-delay: calc(var(--i, 0) * 70ms + 0.2s); }
+.dot { animation: dotPulse 1.6s ease-in-out infinite; }
+#statusPill { animation: pillIn 0.6s 0.2s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+#statusPill.warn { animation: pillIn 0.6s 0.2s cubic-bezier(0.2, 0.8, 0.2, 1) both, warnPulse 0.9s ease-in-out infinite; }
+#hud { animation: dropIn 0.7s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+#hud.lvl { animation: dropIn 0.7s both, lvlGlow 1.8s ease-out; }
+#peek { animation: peekIn 0.7s 0.3s cubic-bezier(0.2, 0.8, 0.2, 1) both; }
+.sum div { animation: rise 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) both; animation-delay: calc(var(--i, 0) * 80ms + 0.25s); }
+.sum div:nth-child(1) { --i: 0; } .sum div:nth-child(2) { --i: 1; } .sum div:nth-child(3) { --i: 2; } .sum div:nth-child(4) { --i: 3; }
+.levelup { animation: pop 0.6s cubic-bezier(0.3, 1.6, 0.5, 1) both; }
+@media (prefers-reduced-motion: reduce) { .screen.active, .screen.active > *, .primary::after, .chip.selected, .themes button.on, .badges span, .week i, .dot, #statusPill, #statusPill.warn, #hud, #hud.lvl, #peek, .sum div, #xpFill, #hXpFill { animation: none !important; } }

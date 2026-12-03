@@ -78,6 +78,14 @@
         <div class="week" id="week"></div>
         <div class="badges" id="badges"></div>
       </div>
+      <div class="glass block sound">
+        <div class="sound-head"><h3>Sound</h3>
+          <button type="button" class="switch on" id="soundSwitch" role="switch" aria-checked="true" aria-label="Sound on or off"><i></i></button>
+        </div>
+        <div class="vol"><span id="volIcon">🔊</span><input type="range" id="vol" min="0" max="100" value="80" aria-label="Volume"><b id="volNum">80%</b></div>
+        <details class="sounds-list"><summary>Choose sounds</summary><div class="sw-grid" id="swGrid"></div></details>
+      </div>
+
       <label class="check"><input type="checkbox" id="debugOn"> Show debug values</label>
 
       <button type="button" class="primary" id="startBtn">Start studying</button>
@@ -122,6 +130,7 @@
     </div>
     <div id="statusPill" class="glass"><i class="dot"></i><span id="status">Calibrating…</span></div>
     <div id="peek" class="glass">
+      <button type="button" id="muteBtn" class="mute" aria-label="Sound on or off">🔊</button>
       <span id="timeLeft">00:00:00</span>
       <button type="button" id="stopBtn">End</button>
     </div>
