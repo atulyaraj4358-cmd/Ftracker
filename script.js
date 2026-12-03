@@ -11,7 +11,7 @@ const CONFIG = {
   awayLook: 0.3, awayLookSec: 6,
   phoneScore: 0.3, phoneSeenMs: 600,
   sillySec: 0.5, proudSec: 1.5, proudPitch: -0.06,
-  distractTrigger: 3, screenSec: 5, screenPitch: 0.08, screenEyeDown: 0.25, stillVar: 0.0008, gazeVar: 0.03, hourlyMin: 60, cooldownSec: 25, cooldownByKey: { hide: 4, motivation: 60 }, downPitch: 0.05, downEye: 0.25, downAway2Seconds: 600, raiseDelta: 0.07, raiseDeltaNoPose: 0.15, pitchSign: 1
+  distractTrigger: 3, screenSec: 5, screenPitch: 0.08, screenEyeDown: 0.25, stillVar: 0.0008, gazeVar: 0.03, hourlyMin: 60, cooldownSec: 25, cooldownByKey: { hide: 4, motivation: 60 }, downPitch: 0.08, downHoldMs: 600, openSec: 0.5, downAway2Seconds: 600, raiseDelta: 0.07, raiseDeltaNoPose: 0.15, pitchSign: 1
 };
 
 const SOUNDS = {
@@ -304,12 +304,17 @@ function check() {
   onPresent(now, res);
 }
 
+function openGesture(now, yes) {
+  if (yes) { s.openSince ??= now; if (!s.openFired && now - s.openSince >= CONFIG.openSec * 1000) { s.openFired = true; fire("motivation"); } }
+  else { s.openSince = null; s.openFired = false; }
+}
+
 function handlePose(now, video) {
   let r; try { r = poseDet.detectForVideo(video, now); } catch { return; }
-  const p = r.landmarks?.[0]; if (!p) return;
+  const p = r.landmarks?.[0]; if (!p) return openGesture(now, false);
   const sw = Math.abs(p[11].x - p[12].x); if (sw < 0.05) return;
   const out = (sh, el) => Math.abs(el.x - sh.x) > 0.7 * sw && Math.abs(el.y - sh.y) < 0.9 * sw;
-  if (out(p[11], p[13]) && out(p[12], p[14])) s.armsOutAt = now;
+  openGesture(now, out(p[11], p[13]) && out(p[12], p[14]));
 }
 
 function handleHands(now, video) {
@@ -320,6 +325,7 @@ function handleHands(now, video) {
     const open = [[8, 6], [12, 10], [16, 14], [20, 18]].every(([a, b]) => dist(hd[a], hd[0]) > dist(hd[b], hd[0]) * 1.05);
     if (open && hd[9].y > (ref ? ref.y1 : 0.6)) s.handLowAt = now;
   }
+  if (!poseDet) openGesture(now, hs.length === 2 && Math.abs(hs[0][9].x - hs[1][9].x) > 0.5);
   const up = (h) => h[12].y < h[0].y - 0.06;
   const nam = hs.length === 2 && Math.hypot(hs[0][9].x - hs[1][9].x, hs[0][9].y - hs[1][9].y) < 0.14 && hs.every(up);
   if (hold("namaste", nam, 1, now)) fire("namaste");
@@ -385,15 +391,8 @@ function onPresent(now, res) {
   }
   const d = {}; for (const k of KEYS) d[k] = s.sm[k] - s.base[k];
   const smile = Math.max(0, d.smile), jaw = Math.max(0, d.jaw);
-  if (d.pitch > CONFIG.downPitch || d.lookDown > CONFIG.downEye) s.downSeenAt = now;
+  if (d.pitch > CONFIG.downPitch) { s.downSince ??= now; if (now - s.downSince > CONFIG.downHoldMs) s.downSeenAt = now; } else s.downSince = null;
 
-  // Motivation: head rises slowly from down to up while an open hand is held low
-  const prev = s.pitchHist[s.pitchHist.length - 1];
-  s.pitchHist.push({ t: now, p: d.pitch, jump: prev && now - prev.t < 250 ? Math.abs(d.pitch - prev.p) : 0 });
-  while (s.pitchHist.length && now - s.pitchHist[0].t > 6000) s.pitchHist.shift();
-  const top = s.pitchHist.reduce((a, h) => (h.p > a.p ? h : a), s.pitchHist[0]);
-  const slowRaise = top.p > CONFIG.downPitch - 0.01 && top.p - d.pitch > (poseDet ? CONFIG.raiseDelta : CONFIG.raiseDeltaNoPose) && now - top.t >= 1200 && s.pitchHist.every((h) => h.jump < 0.03);
-  if (slowRaise && (!poseDet || now - s.armsOutAt < 5000)) { s.pitchHist = []; fire("motivation"); }
 
   // Eyes closed (not while laughing/squinting)
   if (d.blink > CONFIG.blinkDelta && smile < CONFIG.laughSmile) {
