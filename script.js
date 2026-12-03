@@ -1,17 +1,17 @@
 // ===== Settings (tune detection here) =====
 const CONFIG = {
-  checksPerSecond: 12, calibFrames: 36, holdGraceMs: 350, smooth: 0.5,
+  checksPerSecond: 12, handPhoneSec: 6, talkEnergy: 0.8, returnMs: 1000, calibFrames: 36, holdGraceMs: 500, smooth: 0.5,
   eyesClosedSeconds: 2, blinkDelta: 0.5, recoverSeconds: 2,
   away2MinSeconds: 120, away30MinSeconds: 1800,
-  calmMs: 1200, hideAfterSec: 0.6,   // face covered/hidden for this long -> sound right away
+  calmMs: 1200, minPlayMs: 3000, hideAfterSec: 0.6,   // face covered/hidden for this long -> sound right away
   talkTransitions: 8, talkWindowSec: 6, jawOpen: 0.12, jawClose: 0.05,
-  laughSmile: 0.35, laughJaw: 0.2, laughSec: 0.6,
-  smileLong: 0.3, smileLongSec: 8, zoneOutSec: 15, lookUpDelta: 0.25,
-  lookMove: 0.14, lookAroundMoves: 3, lookAroundWindowSec: 6, lookDwellMs: 250,
-  awayLook: 0.3, awayLookSec: 6,
-  phoneScore: 0.3, phoneSeenMs: 600,
-  sillySec: 0.5, proudSec: 1.5, proudPitch: -0.06,
-  distractTrigger: 3, screenSec: 5, screenPitch: 0.08, screenEyeDown: 0.25, stillVar: 0.0008, gazeVar: 0.03, hourlyMin: 60, cooldownSec: 25, cooldownByKey: { hide: 4, motivation: 60 }, downPitch: 0.08, downHoldMs: 600, openSec: 0.5, downAway2Seconds: 600, raiseDelta: 0.07, raiseDeltaNoPose: 0.15, pitchSign: 1
+  laughSmile: 0.3, laughJaw: 0.12, laughSec: 0.4,
+  smileLong: 0.3, smileLongSec: 5, zoneOutSec: 8, lookUpDelta: 0.25,
+  lookMove: 0.12, lookAroundMoves: 2, lookAroundWindowSec: 5, lookDwellMs: 150,
+  awayLook: 0.3, awayLookSec: 4,
+  phoneScore: 0.25, phoneSeenMs: 600,
+  sillySec: 0.35, proudSec: 1, proudPitch: -0.06,
+  distractTrigger: 3, screenSec: 4, screenPitch: 0.06, screenEyeDown: 0.18, stillVar: 0.0015, gazeVar: 0.05, hourlyMin: 60, cooldownSec: 12, cooldownByKey: { hide: 4, motivation: 60 }, downPitch: 0.08, downHoldMs: 600, openSec: 0.4, downAway2Seconds: 300, raiseDelta: 0.07, raiseDeltaNoPose: 0.15, pitchSign: 1
 };
 
 const SOUNDS = {
@@ -132,10 +132,10 @@ async function playNext() {
   try {
     const c = actx(); if (c.state === "suspended") await c.resume();
     const node = c.createBufferSource(); node.buffer = await loadBuf(src); node.connect(master);
-    cur = { key, node };
+    cur = { key, node, t0: performance.now() };
     node.onended = () => { if (cur && cur.node === node) { cur = null; busy = false; playNext(); } };
     node.start();
-  } catch (e) { busy = false; cur = null; $("setupError").textContent = `Sound failed: ${src}`; playNext(); }
+  } catch (e) { busy = false; cur = null; $("setupError").textContent = `Sound failed: ${src}`; if (s) setStatus(`Sound failed: ${src.split("/").pop()}`, true, 4000); playNext(); }
 }
 function stopCurrent() { if (cur) { const n = cur.node; cur = null; busy = false; try { n.stop(); } catch {} } }
 function silence() { queue = []; stopCurrent(); }
@@ -174,7 +174,7 @@ syncAudioUI();
 // Focus is back: cut the distraction sound short
 function calmDown() {
   queue = queue.filter((k) => !STOPPABLE.has(k));
-  if (cur && STOPPABLE.has(cur.key)) { stopCurrent(); playNext(); }
+  if (cur && STOPPABLE.has(cur.key) && performance.now() - cur.t0 > CONFIG.minPlayMs) { stopCurrent(); playNext(); }
 }
 
 // ===== Beep alarm (eyes closed) =====
@@ -207,9 +207,10 @@ async function loadModels() {
   loadStep("Loading face detector…", 68);
   try { faceDet = await make(mod.FaceDetector, DET_MODEL, { minDetectionConfidence: 0.5 })("GPU"); } catch { try { faceDet = await make(mod.FaceDetector, DET_MODEL, { minDetectionConfidence: 0.5 })("CPU"); } catch { faceDet = null; } }
   loadStep("Loading phone & hand detection…", 82);
-  try { objDet = await make(mod.ObjectDetector, OBJ_MODEL, { scoreThreshold: CONFIG.phoneScore, categoryAllowlist: ["cell phone"] })("CPU"); } catch { objDet = null; }
-  try { handDet = await make(mod.HandLandmarker, HAND_MODEL, { numHands: 2 })("CPU"); } catch { handDet = null; }
-  try { poseDet = await make(mod.PoseLandmarker, POSE_MODEL, { numPoses: 1 })("CPU"); } catch { poseDet = null; }
+  const objMake = make(mod.ObjectDetector, OBJ_MODEL, { scoreThreshold: CONFIG.phoneScore, categoryAllowlist: ["cell phone", "remote"] });
+  try { objDet = await objMake("GPU"); } catch { try { objDet = await objMake("CPU"); } catch { objDet = null; } }
+  try { handDet = await make(mod.HandLandmarker, HAND_MODEL, { numHands: 2, minHandDetectionConfidence: 0.3, minHandPresenceConfidence: 0.3, minTrackingConfidence: 0.3 })("CPU"); } catch { handDet = null; }
+  try { poseDet = await make(mod.PoseLandmarker, POSE_MODEL, { numPoses: 1, minPoseDetectionConfidence: 0.4, minPosePresenceConfidence: 0.4, minTrackingConfidence: 0.4 })("CPU"); } catch { poseDet = null; }
   loadStep("Almost ready…", 95);
 }
 async function startCamera() {
@@ -301,7 +302,7 @@ function fire(key) {
   const now = performance.now();
   const cd = (CONFIG.cooldownByKey[key] ?? CONFIG.cooldownSec) * 1000;
   if (s.lastFire[key] && now - s.lastFire[key] < cd) return;
-  s.lastFire[key] = now; playSound(key, key === "hide" || key === "motivation");
+  s.lastFire[key] = now; s.lastKey = key; if (DISTRACTIONS.includes(key)) s.cleanSince = null; playSound(key, key === "hide" || key === "motivation");
   setStatus(LABELS[key], true, 3000);
   if (DISTRACTIONS.includes(key)) {
     s.distractions++; s.distractRun++;
@@ -326,14 +327,16 @@ function check() {
   if (!landmarker || video.readyState < 2) return;
   const now = performance.now();
 
-  if (handDet && s.calibDone && ++s.hf % 2 === 0) handleHands(now, video);
-  if (poseDet && s.calibDone && ++s.pf % 4 === 0) handlePose(now, video);
+  if (handDet && s.calibDone) handleHands(now, video);
+  if (poseDet && s.calibDone && ++s.pf % 2 === 0) handlePose(now, video);
 
   if (objDet && s.calibDone && ++s.frame % 2 === 0) {
     let seen = false;
     try { seen = objDet.detectForVideo(video, now).detections.length > 0; } catch {}
-    s.phoneSince = seen ? (s.phoneSince ?? now) : null;
-    if (s.phoneSince && now - s.phoneSince >= CONFIG.phoneSeenMs) fire("phone");
+    if (seen) s.phoneHits.push(now);
+    s.phoneHits = s.phoneHits.filter((q) => now - q < 1500);
+    s.phoneSince = s.phoneHits.length >= 2 ? (s.phoneSince ?? now) : null;
+    if (s.phoneHits.length >= 3) fire("phone");          // seen on 3 checks within 1.5 s (flicker is fine)
   }
 
   const res = landmarker.detectForVideo(video, now);
@@ -351,13 +354,35 @@ function handlePose(now, video) {
   const p = r.landmarks?.[0]; if (!p) return openGesture(now, false);
   const sw = Math.abs(p[11].x - p[12].x); if (sw < 0.05) return;
   const out = (sh, el) => Math.abs(el.x - sh.x) > 0.7 * sw && Math.abs(el.y - sh.y) < 0.9 * sw;
-  openGesture(now, out(p[11], p[13]) && out(p[12], p[14]));
+  const ang = (a, b, c) => { const u = [a.x - b.x, a.y - b.y], v = [c.x - b.x, c.y - b.y]; return Math.acos((u[0] * v[0] + u[1] * v[1]) / ((Math.hypot(...u) * Math.hypot(...v)) || 1)) * 180 / Math.PI; };
+  // biceps flex: upper arm out to the side, forearm up, elbow bent
+  const flex = (sh, el, wr) => Math.abs(el.x - sh.x) > 0.45 * sw && Math.abs(el.y - sh.y) < 0.8 * sw && wr.y < el.y - 0.25 * sw && ang(sh, el, wr) < 115;
+  const flexing = flex(p[11], p[13], p[15]) || flex(p[12], p[14], p[16]);
+  openGesture(now, (out(p[11], p[13]) && out(p[12], p[14])) || flexing);
+}
+
+function gHold(key, cond, sec, now) {
+  s.g ??= {};
+  const g = (s.g[key] ??= { since: null, last: 0, fired: false });
+  if (cond) { g.since ??= now; g.last = now; }
+  else if (g.since !== null && now - g.last > 500) { g.since = null; g.fired = false; }
+  if (!cond || g.since === null || g.fired) return false;
+  if (now - g.since >= sec * 1000) { g.fired = true; return true; }
+  return false;
 }
 
 function handleHands(now, video) {
   let r; try { r = handDet.detectForVideo(video, now); } catch { return; }
   const hs = r.landmarks || [], tg = s.target;
   const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y), ref = tg || s.lastTarget;
+  {
+    const downNow = (s.absentSince != null && s.absentDown) || (s.downSeenAt && now - s.downSeenAt < 800);
+    const hc = hs[0] ? hs[0][9] : null;
+    const handLow = hs.some((h) => h[9].y > 0.45);
+    const still = !!hc && !!s.hpPrev && Math.hypot(hc.x - s.hpPrev.x, hc.y - s.hpPrev.y) < 0.02;
+    s.hpPrev = hc;
+    if (gHold("phoneHand", downNow && handLow && still, CONFIG.handPhoneSec, now)) fire("phone");
+  }
   for (const hd of hs) {
     const open = [[8, 6], [12, 10], [16, 14], [20, 18]].every(([a, b]) => dist(hd[a], hd[0]) > dist(hd[b], hd[0]) * 1.05);
     if (open && hd[9].y > (ref ? ref.y1 : 0.6)) s.handLowAt = now;
@@ -366,19 +391,22 @@ function handleHands(now, video) {
   const up = (h) => h[12].y < h[0].y - 0.06;
   const nam = hs.length === 2 && Math.hypot(hs[0][9].x - hs[1][9].x, hs[0][9].y - hs[1][9].y) < 0.14 && hs.every(up);
   if (hold("namaste", nam, 1, now)) fire("namaste");
-  if (!tg) return;
-  const w = tg.x1 - tg.x0, ht = tg.y1 - tg.y0, cx = (tg.x0 + tg.x1) / 2;
+  const fb = tg || s.lastTarget;
+  if (!fb) return;
+  const w = fb.x1 - fb.x0, ht = fb.y1 - fb.y0, cx = (fb.x0 + fb.x1) / 2;
   let hair = false, salute = false;
   for (const hd of hs) {
     const p = hd[9], dx = Math.abs(p.x - cx);
-    if (p.y < tg.y0 + 0.02 * ht && p.y > tg.y0 - 0.6 * ht && dx < w) hair = true;
-    else if (hs.length === 1 && p.y < tg.y0 + 0.4 * ht && dx > w * 0.35 && dx < w) salute = true;
+    if (p.y < fb.y0 + 0.15 * ht && p.y > fb.y0 - 1.0 * ht && dx < w * 1.4) hair = true;
+    else if (hs.length === 1 && p.y < fb.y0 + 0.45 * ht && dx > w * 0.35 && dx < w * 1.2) salute = true;
   }
-  if (hold("hair", hair, 1.5, now)) fire("beautiful");
-  if (hold("salute", salute, 1, now)) fire("namaste");
+  s.gAct = hair || salute;
+  if (gHold("hair", hair, 0.8, now)) fire("beautiful");
+  if (gHold("salute", salute, 1, now)) fire("namaste");
 }
 
 function onAbsent(now) {
+  s.presentSince = null;
   s.target = null;
   s.eyesSince = null; s.okSince = null; s.holds = {}; s.fired = {};
   if (s.absentSince === null || s.absentSince === undefined) { s.absentSince = now; s.absentDown = !!s.downSeenAt && now - s.downSeenAt < 2500; }
@@ -395,7 +423,8 @@ const KEYS = ["lookDown", "blink", "smile", "jaw", "lookUp", "tongue", "puff", "
 
 function onPresent(now, res) {
   if (!s.firstSeen) { s.firstSeen = true; playSound("click"); }
-  if (s.absentSince) { if (s.a2) playSound("back"); s.absentSince = null; s.a2 = false; s.a30 = false; s.hideFired = false; }
+  s.presentSince ??= now;
+  if (s.absentSince && now - s.presentSince >= CONFIG.returnMs) { if (s.a2) playSound("back"); s.absentSince = null; s.a2 = false; s.a30 = false; s.hideFired = false; }
 
   const lm = res.faceLandmarks[0];
   const cats = res.faceBlendshapes?.[0]?.categories || [];
@@ -419,12 +448,17 @@ function onPresent(now, res) {
   };
   // smoothing cuts jitter and false triggers
   for (const k of KEYS) s.sm[k] = s.sm[k] === undefined ? raw[k] : s.sm[k] * CONFIG.smooth + raw[k] * (1 - CONFIG.smooth);
+  s.jawE.push({ t: now, v: s.lastJaw === undefined ? 0 : Math.abs(raw.jaw - s.lastJaw) }); s.lastJaw = raw.jaw;
+  while (s.jawE.length && now - s.jawE[0].t > 3000) s.jawE.shift();
 
   // silent calibration: learn the person's neutral face
   if (!s.calibDone) {
     setStatus("Calibrating — look straight at the camera");
     for (const k of KEYS) s.calib[k] = (s.calib[k] || 0) + s.sm[k];
-    if (++s.calibN >= CONFIG.calibFrames) { for (const k of KEYS) s.base[k] = s.calib[k] / s.calibN; s.calibDone = true; playSound("calibrated"); }
+    if (++s.calibN >= CONFIG.calibFrames) { for (const k of KEYS) s.base[k] = s.calib[k] / s.calibN; 
+      const B = s.base; B.smile = Math.min(B.smile, 0.12); B.jaw = Math.min(B.jaw, 0.08); B.blink = Math.min(B.blink, 0.2);
+      B.lookUp = Math.min(B.lookUp, 0.15); B.asym = Math.min(B.asym, 0.1); B.tongue = 0; B.puff = 0;
+      s.calibDone = true; playSound("calibrated"); }
     return;
   }
   const d = {}; for (const k of KEYS) d[k] = s.sm[k] - s.base[k];
@@ -453,11 +487,8 @@ function onPresent(now, res) {
   if (hold("silly", d.tongue > 0.4 || d.puff > 0.5 || d.asym > 0.6, CONFIG.sillySec, now)) fire("silly");
   if (hold("proud", smile > 0.15 && smile < CONFIG.smileLong && jaw < 0.15 && d.pitch < CONFIG.proudPitch, CONFIG.proudSec, now)) fire("proud");
 
-  // Talking: repeated mouth open/close, no smiling
-  const open = s.mouthOpen ? jaw > CONFIG.jawClose : jaw > CONFIG.jawOpen;
-  if (open !== s.mouthOpen) { s.mouthOpen = open; s.talkT.push(now); }
-  s.talkT = s.talkT.filter((t) => now - t < CONFIG.talkWindowSec * 1000);
-  if (s.talkT.length >= CONFIG.talkTransitions && smile < CONFIG.laughSmile) { s.talkT = []; fire("talking"); }
+  // Talking: lots of mouth movement, no big smile
+  if (s.jawE.reduce((a, e) => a + e.v, 0) > CONFIG.talkEnergy && smile < CONFIG.laughSmile) { s.jawE = []; fire("talking"); }
 
   // Looking around: head swings left/right, each side held briefly
   const side = d.yaw > CONFIG.lookMove ? 1 : d.yaw < -CONFIG.lookMove ? -1 : 0;
@@ -470,15 +501,15 @@ function onPresent(now, res) {
   if (s.lookT.length >= CONFIG.lookAroundMoves) { s.lookT = []; fire("lookaround"); }
 
   // Staring down at a screen without moving
-  s.hist.push({ y: d.yaw, p: d.pitch, g: d.gazeX }); if (s.hist.length > Math.round(CONFIG.checksPerSecond * 4)) s.hist.shift();
-  const calm = s.hist.length >= Math.round(CONFIG.checksPerSecond * 4) && variance(s.hist.map((a) => a.y)) < CONFIG.stillVar && variance(s.hist.map((a) => a.p)) < CONFIG.stillVar && variance(s.hist.map((a) => a.g)) < CONFIG.gazeVar;
+  s.hist.push({ y: d.yaw, p: d.pitch, g: d.gazeX }); if (s.hist.length > Math.round(CONFIG.checksPerSecond * 2.5)) s.hist.shift();
+  const calm = s.hist.length >= Math.round(CONFIG.checksPerSecond * 2.5) && variance(s.hist.map((a) => a.y)) < CONFIG.stillVar && variance(s.hist.map((a) => a.p)) < CONFIG.stillVar && variance(s.hist.map((a) => a.g)) < CONFIG.gazeVar;
   if (hold("screen", d.pitch > CONFIG.screenPitch && d.lookDown > CONFIG.screenEyeDown && calm, CONFIG.screenSec, now)) fire("screen");
 
   // Focus is back? Stop the distraction sound
   // (reading with your head down counts as focused, so it does not block this)
   const bad = (smile > CONFIG.laughSmile && jaw > CONFIG.laughJaw) || smile > CONFIG.smileLong || d.tongue > 0.4 || d.puff > 0.5 || d.asym > 0.6 ||
-    s.talkT.length >= 4 || side !== 0 || Math.abs(d.yaw) > CONFIG.awayLook || d.lookUp > CONFIG.lookUpDelta ||
-    (!!s.phoneSince && cur && cur.key === "phone");
+    s.jawE.reduce((a, e) => a + e.v, 0) > CONFIG.talkEnergy * 0.6 || side !== 0 || Math.abs(d.yaw) > CONFIG.awayLook || d.lookUp > CONFIG.lookUpDelta ||
+    (!!s.phoneSince && cur && cur.key === "phone") || !!s.gAct || Object.keys(s.holds).some((k) => k !== "proud");
   if (bad) s.cleanSince = null;
   else { s.cleanSince ??= now; if (now - s.cleanSince > CONFIG.calmMs) calmDown(); }
 
@@ -492,7 +523,8 @@ function debug(d) {
   if (!$("debugOn").checked || performance.now() - lastDbg < 300) return;
   lastDbg = performance.now();
   $("debug").hidden = false;
-  $("debug").textContent = Object.entries(d).map(([k, v]) => `${k} ${v.toFixed(2)}`).join("  ");
+  const extra = `sound:${prefs.on ? "on" : "off"} ctx:${beepCtx ? beepCtx.state : "-"} playing:${cur ? cur.key : "-"} queue:${queue.length} last:${s.lastKey || "-"} hands:${s.gAct ? "near-head" : "-"} phoneHits:${s.phoneHits.length}\n`;
+  $("debug").textContent = extra + Object.entries(d).map(([k, v]) => `${k} ${v.toFixed(2)}`).join("  ");
 }
 
 // ===== Timer =====
@@ -545,8 +577,8 @@ async function startSession() {
     hist: [], hf: 0, pitchHist: [], handLowAt: 0, armsOutAt: 0, pf: 0, downSeenAt: 0, absentDown: false, lastTarget: null, firstSeen: false, lastLv: levelOf(store.get("fg_progress", { xp: 0, mins: 0 }).xp),
     target: null, box: null, pct: null, fd: 0, baseProg: store.get("fg_progress", { xp: 0, mins: 0 }),
     accent: getComputedStyle(document.documentElement).getPropertyValue("--b").trim() || "#35c4ff",
-    talkT: [], mouthOpen: false, lookT: [], lastSide: 0, candSide: 0, candSince: 0,
-    sm: {}, calib: {}, base: {}, calibN: 0, calibDone: false, frame: 0, phoneSince: null,
+    talkT: [], jawE: [], mouthOpen: false, lookT: [], lastSide: 0, candSide: 0, candSince: 0,
+    sm: {}, calib: {}, base: {}, calibN: 0, calibDone: false, frame: 0, phoneSince: null, phoneHits: [], hpPrev: null,
     distractions: 0, distractRun: 0, hoursDone: 0,
     checkTimer: setInterval(check, 1000 / CONFIG.checksPerSecond), tickTimer: setInterval(tick, 250) };
   $("setup").classList.remove("active"); $("session").hidden = false; loaderOff(); playSound("start");
