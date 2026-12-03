@@ -9,9 +9,9 @@ const CONFIG = {
   smileLong: 0.3, smileLongSec: 8, zoneOutSec: 15, lookUpDelta: 0.25,
   lookMove: 0.14, lookAroundMoves: 3, lookAroundWindowSec: 6, lookDwellMs: 250,
   awayLook: 0.3, awayLookSec: 6,
-  phoneScore: 0.45, phoneSeenMs: 900,
+  phoneScore: 0.3, phoneSeenMs: 600,
   sillySec: 0.5, proudSec: 1.5, proudPitch: -0.06,
-  distractTrigger: 3, screenSec: 5, screenPitch: 0.08, screenEyeDown: 0.25, stillVar: 0.0008, gazeVar: 0.03, hourlyMin: 60, cooldownSec: 25, cooldownByKey: { hide: 4 }
+  distractTrigger: 3, screenSec: 5, screenPitch: 0.08, screenEyeDown: 0.25, stillVar: 0.0008, gazeVar: 0.03, hourlyMin: 60, cooldownSec: 25, cooldownByKey: { hide: 4, motivation: 60 }, downPitch: 0.05, downEye: 0.25, downAway2Seconds: 600, raiseDelta: 0.07
 };
 
 const SOUNDS = {
@@ -26,9 +26,9 @@ const SOUNDS = {
   proud: ["sounds/proud.mp3", "sounds/happy.mp3"],
   start: "sounds/start.mp3", click: "sounds/click.mp3", calibrated: "sounds/calibrated.mp3",
   levelup: "sounds/levelup.mp3", sleepy: "sounds/sleepy.mp3", back: "sounds/back.mp3",
-  beautiful: "sounds/beautiful.mp3", namaste: "sounds/namaste.mp3", screen: "sounds/screen.mp3"
+  beautiful: "sounds/beautiful.mp3", motivation: "sounds/motivation.mp3", namaste: "sounds/namaste.mp3", screen: "sounds/screen.mp3"
 };
-const LABELS = { away30: "30 min away", hide: "Hiding face", talking: "Talking", away2: "2 min away", laugh: "Laughing", hourly: "1 hour done", lookaround: "Looking around", phone: "Phone seen", zoneout: "Zoning out", distracted: "Distracted", silly: "Silly face", distract3: "3 distractions", proud: "Proud / complete", start: "Session start", click: "Face locked", calibrated: "Calibrated", levelup: "Level up!", sleepy: "Eyes closed", back: "Welcome back", beautiful: "Looking good", namaste: "Namaste", screen: "Staring at screen" };
+const LABELS = { away30: "30 min away", hide: "Hiding face", talking: "Talking", away2: "2 min away", laugh: "Laughing", hourly: "1 hour done", lookaround: "Looking around", phone: "Phone seen", zoneout: "Zoning out", distracted: "Distracted", silly: "Silly face", distract3: "3 distractions", proud: "Proud / complete", start: "Session start", click: "Face locked", calibrated: "Calibrated", levelup: "Level up!", sleepy: "Eyes closed", back: "Welcome back", beautiful: "Looking good", namaste: "Namaste", screen: "Staring at screen", motivation: "Motivation mode" };
 const DISTRACTIONS = ["hide", "talking", "away2", "laugh", "lookaround", "phone", "zoneout", "distracted", "silly", "beautiful", "screen"];
 
 const MP = "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14";
@@ -133,6 +133,7 @@ async function playNext() {
 function stopCurrent() { if (cur) { const n = cur.node; cur = null; busy = false; try { n.stop(); } catch {} } }
 function silence() { queue = []; stopCurrent(); }
 function playSound(key, urgent) {
+  if (cur && cur.key === "motivation" && key !== "motivation") return;   // motivation plays fully
   if (urgent) { queue = []; stopCurrent(); queue.push(key); playNext(); return; }
   if (queue.length < 4) { queue.push(key); playNext(); }
 }
@@ -288,7 +289,7 @@ function check() {
 
   if (handDet && s.calibDone && ++s.hf % 2 === 0) handleHands(now, video);
 
-  if (objDet && s.calibDone && ++s.frame % 4 === 0) {
+  if (objDet && s.calibDone && ++s.frame % 2 === 0) {
     let seen = false;
     try { seen = objDet.detectForVideo(video, now).detections.length > 0; } catch {}
     s.phoneSince = seen ? (s.phoneSince ?? now) : null;
@@ -303,6 +304,11 @@ function check() {
 function handleHands(now, video) {
   let r; try { r = handDet.detectForVideo(video, now); } catch { return; }
   const hs = r.landmarks || [], tg = s.target;
+  const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y), ref = tg || s.lastTarget;
+  for (const hd of hs) {
+    const open = [[8, 6], [12, 10], [16, 14], [20, 18]].every(([a, b]) => dist(hd[a], hd[0]) > dist(hd[b], hd[0]) * 1.05);
+    if (open && hd[9].y > (ref ? ref.y1 : 0.6)) s.handLowAt = now;
+  }
   const up = (h) => h[12].y < h[0].y - 0.06;
   const nam = hs.length === 2 && Math.hypot(hs[0][9].x - hs[1][9].x, hs[0][9].y - hs[1][9].y) < 0.14 && hs.every(up);
   if (hold("namaste", nam, 1, now)) fire("namaste");
@@ -319,14 +325,15 @@ function handleHands(now, video) {
 }
 
 function onAbsent(now) {
-  s.cleanSince = null;
-  s.target = null; setStatus("Face not visible", true);
+  s.cleanSince = null; s.target = null;
   s.eyesSince = null; s.okSince = null; s.holds = {}; s.fired = {};
-  s.absentSince ??= now;
-  const secs = (now - s.absentSince) / 1000;
-  if (s.calibDone && !s.hideFired && secs >= CONFIG.hideAfterSec && secs < CONFIG.away2MinSeconds) { s.hideFired = true; fire("hide"); }
+  if (s.absentSince === null || s.absentSince === undefined) { s.absentSince = now; s.absentDown = !!s.downSeenAt && now - s.downSeenAt < 2500; }
+  const secs = (now - s.absentSince) / 1000, down = s.absentDown;
+  setStatus(down ? "Looking down" : "Face not visible", !down);
+  if (!down && s.calibDone && !s.hideFired && secs >= CONFIG.hideAfterSec && secs < CONFIG.away2MinSeconds) { s.hideFired = true; fire("hide"); }
+  const a2 = down ? CONFIG.downAway2Seconds : CONFIG.away2MinSeconds;
   if (secs >= CONFIG.away30MinSeconds) { if (!s.a30) { s.a30 = true; fire("away30"); } }
-  else if (secs >= CONFIG.away2MinSeconds) { if (!s.a2) { s.a2 = true; fire("away2"); } }
+  else if (secs >= a2) { if (!s.a2) { s.a2 = true; fire("away2"); } }
 }
 
 const KEYS = ["lookDown", "blink", "smile", "jaw", "lookUp", "tongue", "puff", "asym", "gazeX", "pitch", "yaw"];
@@ -340,7 +347,7 @@ function onPresent(now, res) {
   const b = (n) => cats.find((c) => c.categoryName === n)?.score ?? 0;
   let x0 = 1, y0 = 1, x1 = 0, y1 = 0;
   for (const p of lm) { if (p.x < x0) x0 = p.x; if (p.x > x1) x1 = p.x; if (p.y < y0) y0 = p.y; if (p.y > y1) y1 = p.y; }
-  s.target = { x0, y0, x1, y1 };
+  s.target = { x0, y0, x1, y1 }; s.lastTarget = s.target;
   const nose = lm[1], le = lm[33], re = lm[263], chin = lm[152], eyeMidY = (le.y + re.y) / 2;
 
   const raw = {
@@ -367,6 +374,15 @@ function onPresent(now, res) {
   }
   const d = {}; for (const k of KEYS) d[k] = s.sm[k] - s.base[k];
   const smile = Math.max(0, d.smile), jaw = Math.max(0, d.jaw);
+  if (d.pitch > CONFIG.downPitch || d.lookDown > CONFIG.downEye) s.downSeenAt = now;
+
+  // Motivation: head rises slowly from down to up while an open hand is held low
+  const prev = s.pitchHist[s.pitchHist.length - 1];
+  s.pitchHist.push({ t: now, p: d.pitch, jump: prev && now - prev.t < 250 ? Math.abs(d.pitch - prev.p) : 0 });
+  while (s.pitchHist.length && now - s.pitchHist[0].t > 6000) s.pitchHist.shift();
+  const top = s.pitchHist.reduce((a, h) => (h.p > a.p ? h : a), s.pitchHist[0]);
+  const slowRaise = top.p > CONFIG.downPitch - 0.01 && top.p - d.pitch > CONFIG.raiseDelta && now - top.t >= 1200 && s.pitchHist.every((h) => h.jump < 0.03);
+  if (slowRaise && now - s.handLowAt < 3000) { s.pitchHist = []; fire("motivation"); }
 
   // Eyes closed (not while laughing/squinting)
   if (d.blink > CONFIG.blinkDelta && smile < CONFIG.laughSmile) {
@@ -476,7 +492,7 @@ async function startSession() {
   const totalMs = selectedMin * 60000;
   s = { totalMs, endAt: Date.now() + totalMs, alarmOn: false, alarmSince: 0, alarmMs: 0, eyesSince: null, okSince: null,
     absentSince: null, a2: false, a30: false, hides: [], holds: {}, fired: {}, lastTrue: {}, lastFire: {},
-    hist: [], hf: 0, firstSeen: false, lastLv: levelOf(store.get("fg_progress", { xp: 0, mins: 0 }).xp),
+    hist: [], hf: 0, pitchHist: [], handLowAt: 0, downSeenAt: 0, absentDown: false, lastTarget: null, firstSeen: false, lastLv: levelOf(store.get("fg_progress", { xp: 0, mins: 0 }).xp),
     target: null, box: null, pct: null, fd: 0, baseProg: store.get("fg_progress", { xp: 0, mins: 0 }),
     accent: getComputedStyle(document.documentElement).getPropertyValue("--b").trim() || "#35c4ff",
     talkT: [], mouthOpen: false, lookT: [], lastSide: 0, candSide: 0, candSince: 0,
