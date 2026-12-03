@@ -342,10 +342,11 @@ function handleHands(now, video) {
 }
 
 function onAbsent(now) {
-  s.cleanSince = null; s.target = null;
+  s.target = null;
   s.eyesSince = null; s.okSince = null; s.holds = {}; s.fired = {};
   if (s.absentSince === null || s.absentSince === undefined) { s.absentSince = now; s.absentDown = !!s.downSeenAt && now - s.downSeenAt < 2500; }
   const secs = (now - s.absentSince) / 1000, down = s.absentDown;
+  if (secs > 0.4) s.cleanSince = null;
   setStatus(down ? "Looking down" : "Face not visible", !down);
   if (!down && s.calibDone && !s.hideFired && secs >= CONFIG.hideAfterSec && secs < CONFIG.away2MinSeconds) { s.hideFired = true; fire("hide"); }
   const a2 = down ? CONFIG.downAway2Seconds : CONFIG.away2MinSeconds;
@@ -437,10 +438,12 @@ function onPresent(now, res) {
   if (hold("screen", d.pitch > CONFIG.screenPitch && d.lookDown > CONFIG.screenEyeDown && calm, CONFIG.screenSec, now)) fire("screen");
 
   // Focus is back? Stop the distraction sound
+  // (reading with your head down counts as focused, so it does not block this)
   const bad = (smile > CONFIG.laughSmile && jaw > CONFIG.laughJaw) || smile > CONFIG.smileLong || d.tongue > 0.4 || d.puff > 0.5 || d.asym > 0.6 ||
-    s.talkT.length >= 3 || side !== 0 || !!s.phoneSince || (d.pitch > CONFIG.screenPitch && d.lookDown > CONFIG.screenEyeDown) ||
-    Math.abs(d.yaw) > CONFIG.awayLook || d.lookUp > CONFIG.lookUpDelta;
-  if (bad) s.cleanSince = null; else { s.cleanSince ??= now; if (now - s.cleanSince > CONFIG.calmMs) calmDown(); }
+    s.talkT.length >= 4 || side !== 0 || Math.abs(d.yaw) > CONFIG.awayLook || d.lookUp > CONFIG.lookUpDelta ||
+    (!!s.phoneSince && cur && cur.key === "phone");
+  if (bad) s.cleanSince = null;
+  else { s.cleanSince ??= now; if (now - s.cleanSince > CONFIG.calmMs) calmDown(); }
 
   // Turned away for a long time
   if (hold("away", Math.abs(d.yaw) > CONFIG.awayLook, CONFIG.awayLookSec, now)) fire("distracted");
