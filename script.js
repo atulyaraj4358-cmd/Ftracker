@@ -3,7 +3,7 @@ const CONFIG = {
   checksPerSecond: 12, calibFrames: 36, holdGraceMs: 350, smooth: 0.5,
   eyesClosedSeconds: 2, blinkDelta: 0.5, recoverSeconds: 2,
   away2MinSeconds: 120, away30MinSeconds: 1800,
-  hideAfterSec: 0.6,   // face covered/hidden for this long -> sound right away
+  calmMs: 1200, hideAfterSec: 0.6,   // face covered/hidden for this long -> sound right away
   talkTransitions: 8, talkWindowSec: 6, jawOpen: 0.12, jawClose: 0.05,
   laughSmile: 0.35, laughJaw: 0.2, laughSec: 0.6,
   smileLong: 0.3, smileLongSec: 8, zoneOutSec: 15, lookUpDelta: 0.25,
@@ -103,20 +103,43 @@ $("customMin").addEventListener("input", () => {
   if (v > 0) { document.querySelectorAll(".chip").forEach((c) => c.classList.remove("selected")); selectedMin = v; }
 });
 
-// ===== Sound player =====
-const player = new Audio(); player.preload = "auto";
-let queue = [], busy = false;
-function playNext() {
-  if (busy || !queue.length) return;
-  busy = true; const v = SOUNDS[queue.shift()]; player.src = Array.isArray(v) ? v[Math.floor(Math.random() * v.length)] : v; player.currentTime = 0;
-  player.play().catch((e) => { busy = false; if (e.name === "AbortError") return; $("setupError").textContent = `Sound failed (${e.name}): ${player.getAttribute("src")}`; playNext(); });
+// ===== Sound player (Web Audio: plays on top of other apps instead of pausing them) =====
+try { if (navigator.audioSession) navigator.audioSession.type = "ambient"; } catch {}
+const bufCache = {};
+let queue = [], busy = false, cur = null;
+const STOPPABLE = new Set(["hide", "talking", "away2", "away30", "laugh", "lookaround", "phone", "zoneout", "distracted", "silly", "beautiful", "screen", "distract3", "sleepy"]);
+
+function actx() { beepCtx = beepCtx || new (window.AudioContext || window.webkitAudioContext)(); return beepCtx; }
+async function loadBuf(src) {
+  if (bufCache[src]) return bufCache[src];
+  const r = await fetch(src);
+  if (!r.ok) throw new Error(`missing ${src}`);
+  return (bufCache[src] = await actx().decodeAudioData(await r.arrayBuffer()));
 }
-player.addEventListener("ended", () => { busy = false; playNext(); });
-player.addEventListener("error", () => { busy = false; $("setupError").textContent = `Sound file missing: ${player.getAttribute("src")}`; playNext(); });
-function silence() { queue = []; busy = false; player.pause(); try { player.currentTime = 0; } catch {} }
+function preloadSounds() { return Promise.all([...new Set(Object.values(SOUNDS).flat())].map((u) => loadBuf(u).catch(() => {}))); }
+
+async function playNext() {
+  if (busy || !queue.length) return;
+  busy = true;
+  const key = queue.shift(), v = SOUNDS[key], src = Array.isArray(v) ? v[Math.floor(Math.random() * v.length)] : v;
+  try {
+    const c = actx(); if (c.state === "suspended") await c.resume();
+    const node = c.createBufferSource(); node.buffer = await loadBuf(src); node.connect(c.destination);
+    cur = { key, node };
+    node.onended = () => { if (cur && cur.node === node) { cur = null; busy = false; playNext(); } };
+    node.start();
+  } catch (e) { busy = false; cur = null; $("setupError").textContent = `Sound failed: ${src}`; playNext(); }
+}
+function stopCurrent() { if (cur) { const n = cur.node; cur = null; busy = false; try { n.stop(); } catch {} } }
+function silence() { queue = []; stopCurrent(); }
 function playSound(key, urgent) {
-  if (urgent) { queue = []; busy = false; player.pause(); queue.push(key); playNext(); return; }
+  if (urgent) { queue = []; stopCurrent(); queue.push(key); playNext(); return; }
   if (queue.length < 4) { queue.push(key); playNext(); }
+}
+// Focus is back: cut the distraction sound short
+function calmDown() {
+  queue = queue.filter((k) => !STOPPABLE.has(k));
+  if (cur && STOPPABLE.has(cur.key)) { stopCurrent(); playNext(); }
 }
 
 // ===== Beep alarm (eyes closed) =====
@@ -296,6 +319,7 @@ function handleHands(now, video) {
 }
 
 function onAbsent(now) {
+  s.cleanSince = null;
   s.target = null; setStatus("Face not visible", true);
   s.eyesSince = null; s.okSince = null; s.holds = {}; s.fired = {};
   s.absentSince ??= now;
@@ -346,6 +370,7 @@ function onPresent(now, res) {
 
   // Eyes closed (not while laughing/squinting)
   if (d.blink > CONFIG.blinkDelta && smile < CONFIG.laughSmile) {
+    s.cleanSince = null;
     s.eyesSince ??= now; s.okSince = null;
     setStatus("Eyes closed", true);
     if ((now - s.eyesSince) / 1000 >= CONFIG.eyesClosedSeconds) startAlarm();
@@ -384,6 +409,12 @@ function onPresent(now, res) {
   s.hist.push({ y: d.yaw, p: d.pitch, g: d.gazeX }); if (s.hist.length > Math.round(CONFIG.checksPerSecond * 4)) s.hist.shift();
   const calm = s.hist.length >= Math.round(CONFIG.checksPerSecond * 4) && variance(s.hist.map((a) => a.y)) < CONFIG.stillVar && variance(s.hist.map((a) => a.p)) < CONFIG.stillVar && variance(s.hist.map((a) => a.g)) < CONFIG.gazeVar;
   if (hold("screen", d.pitch > CONFIG.screenPitch && d.lookDown > CONFIG.screenEyeDown && calm, CONFIG.screenSec, now)) fire("screen");
+
+  // Focus is back? Stop the distraction sound
+  const bad = (smile > CONFIG.laughSmile && jaw > CONFIG.laughJaw) || smile > CONFIG.smileLong || d.tongue > 0.4 || d.puff > 0.5 || d.asym > 0.6 ||
+    s.talkT.length >= 3 || side !== 0 || !!s.phoneSince || (d.pitch > CONFIG.screenPitch && d.lookDown > CONFIG.screenEyeDown) ||
+    Math.abs(d.yaw) > CONFIG.awayLook || d.lookUp > CONFIG.lookUpDelta;
+  if (bad) s.cleanSince = null; else { s.cleanSince ??= now; if (now - s.cleanSince > CONFIG.calmMs) calmDown(); }
 
   // Turned away for a long time
   if (hold("away", Math.abs(d.yaw) > CONFIG.awayLook, CONFIG.awayLookSec, now)) fire("distracted");
@@ -428,12 +459,11 @@ function loaderOff() { clearInterval(loadTimer); $("loader").hidden = true; }
 async function startSession() {
   $("setupError").textContent = "";
   const btn = $("startBtn"); btn.disabled = true; btn.textContent = "Loading camera…";
-  try { player.src = "sounds/proud.mp3"; player.muted = true; await player.play(); player.pause(); player.muted = false; busy = false; } catch { player.muted = false; }
   try { beepCtx = beepCtx || new (window.AudioContext || window.webkitAudioContext)(); await beepCtx.resume(); } catch {}
   loaderOn(); loadStep("Starting camera…", 10);
   try {
     const cam = startCamera().then(() => loadStep(null, 40));
-    await Promise.all([cam, loadModels()]);
+    await Promise.all([cam, loadModels(), preloadSounds()]);
     loadStep("Almost ready…", 100); await new Promise((r) => setTimeout(r, 500));
   }
   catch (err) {
