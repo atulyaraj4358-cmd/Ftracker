@@ -150,37 +150,6 @@
     <small class="copy">&copy; Dec 1 2026 Atulya</small>
   </div>
 
-  <!-- Study AI -->
-  <button type="button" id="aiFab" class="glass" aria-label="Open Study AI">
-    <svg viewBox="0 0 24 24" width="28" height="28" fill="currentColor" aria-hidden="true"><path d="M12 2l1.9 5.6L19.5 9.5l-5.6 1.9L12 17l-1.9-5.6L4.5 9.5l5.6-1.9L12 2zm7 11l.9 2.6 2.6.9-2.6.9L19 20l-.9-2.6-2.6-.9 2.6-.9L19 13zM5 14l.7 2 2 .7-2 .7L5 19.5l-.7-2.1-2-.7 2-.7L5 14z"/></svg>
-  </button>
-  <section id="aiSheet" class="glass" hidden aria-label="Study AI chat">
-    <header class="ai-head">
-      <b>Study AI</b>
-      <span class="ai-sp"></span>
-      <button type="button" id="aiGear" class="ai-ib" aria-label="Settings">&#9881;</button>
-      <button type="button" id="aiClose" class="ai-ib" aria-label="Close">&#10005;</button>
-    </header>
-    <div id="aiSettings" class="ai-settings" hidden>
-      <label>ZenMux API key<input type="password" id="aiKey" autocomplete="off" placeholder="Paste your key (saved only on this phone)"></label>
-      <label>Model<input type="text" id="aiModel" autocomplete="off" placeholder="anthropic/claude-fable-5.2"></label>
-      <select id="aiModelSel" hidden aria-label="Pick a model"></select>
-      <div class="ai-row"><button type="button" id="aiLoad" class="ghost">Load models</button><button type="button" id="aiSave" class="ghost">Save</button></div>
-      <p id="aiStatus" class="ai-status"></p>
-    </div>
-    <div id="aiLog" class="ai-log" aria-live="polite"></div>
-    <div class="ai-chips">
-      <button type="button" data-send="Give me a short motivation to keep studying right now.">Motivate me</button>
-      <button type="button" data-send="Quiz me with 3 quick questions. Ask me which subject first.">Quiz me</button>
-      <button type="button" data-send="Help me plan my next study session step by step.">Study plan</button>
-      <button type="button" data-fill="Explain in simple words: ">Explain simply</button>
-    </div>
-    <div class="ai-input">
-      <textarea id="aiText" rows="1" placeholder="Ask anything…"></textarea>
-      <button type="button" id="aiSend" aria-label="Send">&#10148;</button>
-    </div>
-  </section>
-
   <script src="script.js"></script>
 </body>
 </html>
