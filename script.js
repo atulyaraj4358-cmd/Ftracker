@@ -260,17 +260,14 @@ function drawLoop() {
   ctx.clearRect(0, 0, W, H);
 
   let tg = null;
-  if (faceDet && v.readyState >= 2) {
+  if (faceDet && v.readyState >= 2 && now - s.tFace > 140) {
+    s.tFace = now;
     try {
       const d = faceDet.detectForVideo(v, now).detections[0], sc = d?.categories?.[0]?.score ?? 0;
-      if (d && sc >= 0.5) {
-        const bb = d.boundingBox; tg = { x: bb.originX, y: bb.originY, w: bb.width, h: bb.height };
-        s.pct = Math.round(sc * 100); if (sc >= 0.6) s.faceSeenAt = now;
-      }
+      if (d && sc >= 0.5) { s.pct = Math.round(sc * 100); if (sc >= 0.6) s.faceSeenAt = now; }
     } catch {}
-  } else if (!faceDet && s.target) {
-    const q = s.target; tg = { x: q.x0 * W, y: q.y0 * H, w: (q.x1 - q.x0) * W, h: (q.y1 - q.y0) * H };
   }
+  if (s.target) { const q = s.target; tg = { x: q.x0 * W, y: q.y0 * H, w: (q.x1 - q.x0) * W, h: (q.y1 - q.y0) * H }; }
   if (tg) {
     const b = (s.box ??= { ...tg }); s.boxAt = now;
     for (const k of ["x", "y", "w", "h"]) b[k] += (tg[k] - b[k]) * 0.75;
@@ -310,9 +307,10 @@ function fire(key) {
   }
 }
 // true once when cond stays true for `sec` seconds
+const graceMs = () => Math.max(CONFIG.holdGraceMs, 2.5 * ((s && s.dt) || 0));
 function hold(key, cond, sec, now) {
   if (cond) { s.holds[key] ??= now; s.lastTrue[key] = now; }
-  else if (s.holds[key] !== undefined && now - s.lastTrue[key] > CONFIG.holdGraceMs) { delete s.holds[key]; delete s.fired[key]; }
+  else if (s.holds[key] !== undefined && now - s.lastTrue[key] > graceMs()) { delete s.holds[key]; delete s.fired[key]; }
   if (!cond || s.holds[key] === undefined || s.fired[key]) return false;
   if (now - s.holds[key] >= sec * 1000) { s.fired[key] = true; return true; }
   return false;
@@ -326,22 +324,31 @@ function check() {
   const video = $("video");
   if (!landmarker || video.readyState < 2) return;
   const now = performance.now();
+  s.dt = s.lastCheck ? (s.dt || 0) * 0.8 + (now - s.lastCheck) * 0.2 : 0; s.lastCheck = now;
 
-  if (handDet && s.calibDone) handleHands(now, video);
-  if (poseDet && s.calibDone && ++s.pf % 2 === 0) handlePose(now, video);
-
-  if (objDet && s.calibDone && ++s.frame % 2 === 0) {
+  // heavy models run on their own timers, so the face check never gets stuck behind them
+  if (handDet && s.calibDone && now - s.tHand > 150) { s.tHand = now; handleHands(now, video); }
+  if (poseDet && s.calibDone && now - s.tPose > 350) { s.tPose = now; handlePose(now, video); }
+  if (objDet && s.calibDone && now - s.tObj > 500) {
+    s.tObj = now;
     let seen = false;
     try { seen = objDet.detectForVideo(video, now).detections.length > 0; } catch {}
     if (seen) s.phoneHits.push(now);
-    s.phoneHits = s.phoneHits.filter((q) => now - q < 1500);
-    s.phoneSince = s.phoneHits.length >= 2 ? (s.phoneSince ?? now) : null;
-    if (s.phoneHits.length >= 3) fire("phone");          // seen on 3 checks within 1.5 s (flicker is fine)
+    s.phoneHits = s.phoneHits.filter((q) => now - q < 2500);
+    s.phoneSince = s.phoneHits.length >= 1 ? (s.phoneSince ?? now) : null;
+    if (s.phoneHits.length >= 2) fire("phone");          // seen on 2 checks within 2.5 s (flicker is fine)
   }
 
   const res = landmarker.detectForVideo(video, now);
   if (!res.faceLandmarks || !res.faceLandmarks.length) return onAbsent(now);
   onPresent(now, res);
+}
+
+function runLoop() {
+  if (!s) return;
+  const t0 = performance.now();
+  try { check(); } catch (e) { s.err = String((e && e.message) || e).slice(0, 70); }
+  s.checkTimer = setTimeout(runLoop, Math.max(4, 1000 / CONFIG.checksPerSecond - (performance.now() - t0)));
 }
 
 function openGesture(now, yes) {
@@ -365,7 +372,7 @@ function gHold(key, cond, sec, now) {
   s.g ??= {};
   const g = (s.g[key] ??= { since: null, last: 0, fired: false });
   if (cond) { g.since ??= now; g.last = now; }
-  else if (g.since !== null && now - g.last > 500) { g.since = null; g.fired = false; }
+  else if (g.since !== null && now - g.last > graceMs()) { g.since = null; g.fired = false; }
   if (!cond || g.since === null || g.fired) return false;
   if (now - g.since >= sec * 1000) { g.fired = true; return true; }
   return false;
@@ -523,7 +530,7 @@ function debug(d) {
   if (!$("debugOn").checked || performance.now() - lastDbg < 300) return;
   lastDbg = performance.now();
   $("debug").hidden = false;
-  const extra = `sound:${prefs.on ? "on" : "off"} ctx:${beepCtx ? beepCtx.state : "-"} playing:${cur ? cur.key : "-"} queue:${queue.length} last:${s.lastKey || "-"} hands:${s.gAct ? "near-head" : "-"} phoneHits:${s.phoneHits.length}\n`;
+  const extra = `sound:${prefs.on ? "on" : "off"} ctx:${beepCtx ? beepCtx.state : "-"} playing:${cur ? cur.key : "-"} queue:${queue.length} last:${s.lastKey || "-"} hands:${s.gAct ? "near-head" : "-"} phoneHits:${s.phoneHits.length} fps:${s.dt ? Math.round(1000 / s.dt) : "-"} err:${s.err || "-"}\n`;
   $("debug").textContent = extra + Object.entries(d).map(([k, v]) => `${k} ${v.toFixed(2)}`).join("  ");
 }
 
@@ -580,10 +587,10 @@ async function startSession() {
     talkT: [], jawE: [], mouthOpen: false, lookT: [], lastSide: 0, candSide: 0, candSince: 0,
     sm: {}, calib: {}, base: {}, calibN: 0, calibDone: false, frame: 0, phoneSince: null, phoneHits: [], hpPrev: null,
     distractions: 0, distractRun: 0, hoursDone: 0,
-    checkTimer: setInterval(check, 1000 / CONFIG.checksPerSecond), tickTimer: setInterval(tick, 250) };
+    checkTimer: 0, tickTimer: setInterval(tick, 250), tHand: 0, tPose: 0, tObj: 0, tFace: 0, lastCheck: 0, dt: 0, err: "" };
   $("setup").classList.remove("active"); $("session").hidden = false; loaderOff(); playSound("start");
   try { await document.documentElement.requestFullscreen?.(); } catch {}
-  keepAwake(); tick(); requestAnimationFrame(drawLoop);
+  keepAwake(); tick(); requestAnimationFrame(drawLoop); runLoop();
 }
 
 function endSession(completed) {
