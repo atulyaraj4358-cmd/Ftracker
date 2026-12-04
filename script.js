@@ -635,7 +635,7 @@ $("againBtn").addEventListener("click", () => { silence(); show("setup"); });
 
 // ===== Study AI (ZenMux, OpenAI-compatible). The key lives only in this phone's storage, never in the code. =====
 // Built-in key (visible to anyone who opens this file, so only use a key you are fine losing; it can be replaced in Settings).
-const AI_DEFAULT_KEY = "sk-payg-SU0IbtPyQnwC5DXL2MK-_gUVBNsNg81Y--9BtSmTZqOB28YMbUBIHi9-ImMA63xUwL7bcijJOs21vntLP4-OLj1l8EQk1iPK0HvGsAAO4jRsuU6wKvg-3kC9QKJqHTaKr1GDO_cpZv9Nk9SM311tHdLA41M1";
+const AI_DEFAULT_KEY = "sk-oE6ed8neuU2TbdVo8rfZx94oNgkI5ZYRe5Xq25GnZYKy1tMb";
 const aiCfg = Object.assign({ key: "", url: "https://zenmux.ai/api/v1", model: "anthropic/claude-fable-5.2" }, store.get("fg_ai", {}));
 if (!aiCfg.key) aiCfg.key = AI_DEFAULT_KEY;
 const aiHist = [];
