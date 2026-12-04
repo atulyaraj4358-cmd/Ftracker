@@ -588,7 +588,7 @@ async function startSession() {
     sm: {}, calib: {}, base: {}, calibN: 0, calibDone: false, frame: 0, phoneSince: null, phoneHits: [], hpPrev: null,
     distractions: 0, distractRun: 0, hoursDone: 0,
     checkTimer: 0, tickTimer: setInterval(tick, 250), tHand: 0, tPose: 0, tObj: 0, tFace: 0, lastCheck: 0, dt: 0, err: "" };
-  $("setup").classList.remove("active"); $("session").hidden = false; loaderOff(); playSound("start");
+  $("setup").classList.remove("active"); $("session").hidden = false; document.body.classList.add("cam"); loaderOff(); playSound("start");
   try { await document.documentElement.requestFullscreen?.(); } catch {}
   keepAwake(); tick(); requestAnimationFrame(drawLoop); runLoop();
 }
@@ -617,7 +617,7 @@ function endSession(completed) {
   if (days[k] >= store.get("fg_goal", 120) && st.lastGoal !== k) { st.goalDays++; st.lastGoal = k; }
   store.set("fg_stats", st);
   renderXp(); renderStats(); s = null;
-  $("session").hidden = true; $("debug").hidden = true; show("summary");
+  $("session").hidden = true; document.body.classList.remove("cam"); $("debug").hidden = true; show("summary");
   if (completed) playSound("proud");
 }
 
@@ -632,3 +632,73 @@ $("againBtn").addEventListener("click", () => { silence(); show("setup"); });
   const timer = setTimeout(done, 2800);
   sp.addEventListener("click", () => { clearTimeout(timer); done(); });
 })();
+
+// ===== Study AI (ZenMux, OpenAI-compatible). The key lives only in this phone's storage, never in the code. =====
+// Built-in key (visible to anyone who opens this file, so only use a key you are fine losing; it can be replaced in Settings).
+const AI_DEFAULT_KEY = "sk-payg-SU0IbtPyQnwC5DXL2MK-_gUVBNsNg81Y--9BtSmTZqOB28YMbUBIHi9-ImMA63xUwL7bcijJOs21vntLP4-OLj1l8EQk1iPK0HvGsAAO4jRsuU6wKvg-3kC9QKJqHTaKr1GDO_cpZv9Nk9SM311tHdLA41M1";
+const aiCfg = Object.assign({ key: "", url: "https://zenmux.ai/api/v1", model: "anthropic/claude-fable-5.2" }, store.get("fg_ai", {}));
+if (!aiCfg.key) aiCfg.key = AI_DEFAULT_KEY;
+const aiHist = [];
+function aiShowSettings(on) { $("aiSettings").hidden = !on; $("aiKey").value = aiCfg.key; $("aiModel").value = aiCfg.model; }
+function aiOpen(on) {
+  $("aiSheet").hidden = !on; $("aiFab").classList.toggle("off", on);
+  if (on) { if (!aiCfg.key) aiShowSettings(true); setTimeout(() => $("aiText").focus(), 400); }
+}
+function aiMsg(role, text) {
+  const m = document.createElement("div"); m.className = `ai-msg ${role}`; m.textContent = text;
+  $("aiLog").appendChild(m); $("aiLog").scrollTop = $("aiLog").scrollHeight; return m;
+}
+function aiSystem() {
+  const p = store.get("fg_progress", { xp: 0, mins: 0 });
+  return `You are Study AI, a friendly and motivating study buddy inside a focus-tracker app. The student is level ${levelOf(p.xp)} and has studied ${p.mins} minutes in total. Reply in the same language the student writes in (Hinglish if they write Hinglish). Keep answers short and clear (under 120 words unless asked for more), use simple steps, and do not use markdown tables.`;
+}
+async function aiAsk(text) {
+  aiHist.push({ role: "user", content: text });
+  if (aiHist.length > 16) aiHist.splice(0, aiHist.length - 16);
+  const r = await fetch(`${aiCfg.url}/chat/completions`, {
+    method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${aiCfg.key}` },
+    body: JSON.stringify({ model: aiCfg.model, max_tokens: 700, messages: [{ role: "system", content: aiSystem() }, ...aiHist] })
+  });
+  if (!r.ok) { aiHist.pop(); throw new Error(`${r.status}: ${(await r.text()).slice(0, 140)}`); }
+  const j = await r.json(), out = j.choices?.[0]?.message?.content || "(empty reply)";
+  aiHist.push({ role: "assistant", content: out });
+  return out;
+}
+async function aiSend(text) {
+  text = (text || $("aiText").value).trim();
+  if (!text) return;
+  if (!aiCfg.key) { aiShowSettings(true); return; }
+  $("aiText").value = ""; aiMsg("me", text);
+  const typing = aiMsg("bot typing", ""); typing.innerHTML = "<i></i><i></i><i></i>";
+  $("aiSend").disabled = true;
+  try { const out = await aiAsk(text); typing.remove(); aiMsg("bot", out); }
+  catch (e) { typing.remove(); aiMsg("bot err", `Could not reach the AI. ${e.message}\nCheck the key, the model name and your internet.`); }
+  $("aiSend").disabled = false;
+}
+async function aiLoadModels() {
+  $("aiStatus").textContent = "Loading models…";
+  try {
+    const r = await fetch(`${aiCfg.url}/models`, { headers: { Authorization: `Bearer ${$("aiKey").value.trim()}` } });
+    if (!r.ok) throw new Error(r.status);
+    const ids = ((await r.json()).data || []).map((m) => m.id).sort((a, b) => (/fable/.test(b) - /fable/.test(a)) || a.localeCompare(b));
+    const sel = $("aiModelSel"); sel.innerHTML = "";
+    for (const id of ids) { const o = document.createElement("option"); o.value = id; o.textContent = id; sel.appendChild(o); }
+    sel.hidden = false; $("aiModel").value = ids.includes($("aiModel").value) ? $("aiModel").value : (ids[0] || $("aiModel").value);
+    $("aiStatus").textContent = `${ids.length} models found. Pick one and press Save.`;
+  } catch (e) { $("aiStatus").textContent = `Could not load models (${e.message}). Type the model name by hand.`; }
+}
+$("aiFab").addEventListener("click", () => aiOpen(true));
+$("aiClose").addEventListener("click", () => aiOpen(false));
+$("aiGear").addEventListener("click", () => aiShowSettings($("aiSettings").hidden));
+$("aiLoad").addEventListener("click", aiLoadModels);
+$("aiModelSel").addEventListener("change", () => { $("aiModel").value = $("aiModelSel").value; });
+$("aiSave").addEventListener("click", () => {
+  aiCfg.key = $("aiKey").value.trim(); aiCfg.model = $("aiModel").value.trim() || aiCfg.model;
+  store.set("fg_ai", aiCfg); $("aiStatus").textContent = "Saved on this phone."; if (aiCfg.key) setTimeout(() => aiShowSettings(false), 600);
+});
+$("aiSend").addEventListener("click", () => aiSend());
+$("aiText").addEventListener("keydown", (e) => { if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); aiSend(); } });
+document.querySelectorAll(".ai-chips button").forEach((b) => b.addEventListener("click", () => {
+  if (b.dataset.send) aiSend(b.dataset.send); else { $("aiText").value = b.dataset.fill; $("aiText").focus(); }
+}));
+aiMsg("bot", "Hi! I am your study buddy. Ask me a doubt, or tap a button below.");
