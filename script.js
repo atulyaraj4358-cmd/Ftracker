@@ -632,3 +632,33 @@ $("againBtn").addEventListener("click", () => { silence(); show("setup"); });
   const timer = setTimeout(done, 2800);
   sp.addEventListener("click", () => { clearTimeout(timer); done(); });
 })();
+
+// ===== UI style: glass <-> brutalism, with a circular reveal =====
+function applyUI(m) { document.documentElement.dataset.ui = m; $("uiSwitch").setAttribute("aria-checked", m === "brutal"); }
+function uiBurst(x, y) {
+  for (const c of ["", "b2"]) {
+    const b = document.createElement("span"); b.className = `uiburst ${c}`; b.style.left = `${x}px`; b.style.top = `${y}px`;
+    document.body.appendChild(b); setTimeout(() => b.remove(), 1100);
+  }
+}
+function setUI(m) {
+  const r0 = $("uiSwitch").getBoundingClientRect ? $("uiSwitch").getBoundingClientRect() : { left: 0, top: 0, width: 0, height: 0 };
+  const x = r0.left + r0.width / 2, y = r0.top + r0.height / 2;
+  store.set("fg_ui", m); uiBurst(x, y);
+  document.documentElement.classList.add("uiswitching"); setTimeout(() => document.documentElement.classList.remove("uiswitching"), 800);
+  const calm = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
+  if (document.startViewTransition && !calm) {
+    const R = Math.hypot(Math.max(x, innerWidth - x), Math.max(y, innerHeight - y));
+    const vt = document.startViewTransition(() => applyUI(m));
+    vt.ready.then(() => document.documentElement.animate(
+      { clipPath: [`circle(0px at ${x}px ${y}px)`, `circle(${R}px at ${x}px ${y}px)`] },
+      { duration: 800, easing: "cubic-bezier(0.2, 0.8, 0.2, 1)", pseudoElement: "::view-transition-new(root)" })).catch(() => {});
+  } else {
+    const f = document.createElement("div"); f.className = "uiflash"; document.body.appendChild(f); setTimeout(() => f.remove(), 800);
+    applyUI(m);
+  }
+}
+const uiToggle = () => setUI(document.documentElement.dataset.ui === "brutal" ? "glass" : "brutal");
+$("uiSwitch").addEventListener("click", uiToggle);
+$("uiSwitch").addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); uiToggle(); } });
+applyUI(store.get("fg_ui", "glass"));

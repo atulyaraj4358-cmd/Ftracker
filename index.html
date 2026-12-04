@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="aurora">
+<html lang="en" data-theme="aurora" data-ui="glass">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -9,6 +9,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,600;12..96,800&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -28,6 +29,12 @@
 
   <main id="app">
     <section id="setup" class="screen active">
+      <div class="uibar">
+        <span class="uibrand">UI<b>//</b>STYLE</span>
+        <div class="uiswitch" id="uiSwitch" role="switch" aria-checked="false" aria-label="Switch interface style" tabindex="0">
+          <span class="uilab l">GLASS</span><span class="uilab r">BRUTAL</span><i class="uithumb"></i>
+        </div>
+      </div>
       <div class="glass xp">
         <div class="xp-top"><b id="rank">Rookie</b><span id="lvl">Lv 1</span></div>
         <div class="xp-bar"><div id="xpFill"></div></div>
