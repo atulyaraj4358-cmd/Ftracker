@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" data-theme="aurora" data-ui="glass">
+<html lang="en" data-theme="aurora" data-ui="liquid">
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -10,6 +10,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400;12..96,600;12..96,800&display=swap" rel="stylesheet">
   <link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;700&family=Space+Mono:wght@400;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -31,8 +32,11 @@
     <section id="setup" class="screen active">
       <div class="uibar">
         <span class="uibrand">UI<b>//</b>STYLE</span>
-        <div class="uiswitch" id="uiSwitch" role="switch" aria-checked="false" aria-label="Switch interface style" tabindex="0">
-          <span class="uilab l">GLASS</span><span class="uilab r">BRUTAL</span><i class="uithumb"></i>
+        <div class="uiswitch" id="uiSwitch" role="radiogroup" aria-label="Interface style">
+          <button type="button" class="uilab" data-ui="liquid" role="radio" aria-checked="true">LIQUID</button>
+          <button type="button" class="uilab" data-ui="glassm" role="radio" aria-checked="false">GLASS</button>
+          <button type="button" class="uilab" data-ui="brutal" role="radio" aria-checked="false">BRUTAL</button>
+          <i class="uithumb"></i>
         </div>
       </div>
       <div class="glass xp">
@@ -85,6 +89,17 @@
         <div class="week" id="week"></div>
         <div class="badges" id="badges"></div>
       </div>
+      <div class="glass block colors">
+        <div class="colors-head"><h3>Colors</h3><button type="button" class="ghost" id="colorReset">Reset</button></div>
+        <div class="color-row">
+          <label class="cp"><input type="color" id="cpA" value="#7c6cff" aria-label="Accent 1"><span>Accent 1</span></label>
+          <label class="cp"><input type="color" id="cpB" value="#35c4ff" aria-label="Accent 2"><span>Accent 2</span></label>
+          <label class="cp"><input type="color" id="cpC" value="#ff6fd8" aria-label="Accent 3"><span>Accent 3</span></label>
+          <label class="cp"><input type="color" id="cpBg" value="#0c0a1f" aria-label="Background"><span>Background</span></label>
+        </div>
+        <div class="color-preview"></div>
+      </div>
+
       <div class="glass block sound">
         <div class="sound-head"><h3>Sound</h3>
           <button type="button" class="switch on" id="soundSwitch" role="switch" aria-checked="true" aria-label="Sound on or off"><i></i></button>

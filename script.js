@@ -88,7 +88,7 @@ function setTheme(t) {
   document.querySelectorAll("#themes button").forEach((b) => b.classList.toggle("on", b.dataset.t === t));
   store.set("fg_theme", t);
 }
-$("themes").addEventListener("click", (e) => { const b = e.target.closest("button"); if (b) setTheme(b.dataset.t); });
+$("themes").addEventListener("click", (e) => { const b = e.target.closest("button"); if (!b) return; store.set("fg_colors", {}); applyCustom({}); setTheme(b.dataset.t); setTimeout(syncPickers, 60); });
 setTheme(store.get("fg_theme", "aurora"));
 renderXp(); renderStats();
 
@@ -633,16 +633,23 @@ $("againBtn").addEventListener("click", () => { silence(); show("setup"); });
   sp.addEventListener("click", () => { clearTimeout(timer); done(); });
 })();
 
-// ===== UI style: glass <-> brutalism, with a circular reveal =====
-function applyUI(m) { document.documentElement.dataset.ui = m; $("uiSwitch").setAttribute("aria-checked", m === "brutal"); }
+// ===== UI style: liquid glass / glassmorphism / brutalism, with a circular reveal =====
+const UI_MODES = ["liquid", "glassm", "brutal"];
+function applyUI(m) {
+  document.documentElement.dataset.ui = m;
+  document.querySelectorAll("#uiSwitch .uilab").forEach((b) => b.setAttribute("aria-checked", String(b.dataset.ui === m)));
+  setTimeout(() => syncPickers(), 60);
+}
 function uiBurst(x, y) {
   for (const c of ["", "b2"]) {
     const b = document.createElement("span"); b.className = `uiburst ${c}`; b.style.left = `${x}px`; b.style.top = `${y}px`;
     document.body.appendChild(b); setTimeout(() => b.remove(), 1100);
   }
 }
-function setUI(m) {
-  const r0 = $("uiSwitch").getBoundingClientRect ? $("uiSwitch").getBoundingClientRect() : { left: 0, top: 0, width: 0, height: 0 };
+function setUI(m, el) {
+  if (document.documentElement.dataset.ui === m) return;
+  const src = el || $("uiSwitch");
+  const r0 = src.getBoundingClientRect ? src.getBoundingClientRect() : { left: 0, top: 0, width: 0, height: 0 };
   const x = r0.left + r0.width / 2, y = r0.top + r0.height / 2;
   store.set("fg_ui", m); uiBurst(x, y);
   document.documentElement.classList.add("uiswitching"); setTimeout(() => document.documentElement.classList.remove("uiswitching"), 800);
@@ -658,7 +665,35 @@ function setUI(m) {
     applyUI(m);
   }
 }
-const uiToggle = () => setUI(document.documentElement.dataset.ui === "brutal" ? "glass" : "brutal");
-$("uiSwitch").addEventListener("click", uiToggle);
-$("uiSwitch").addEventListener("keydown", (e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); uiToggle(); } });
-applyUI(store.get("fg_ui", "glass"));
+document.querySelectorAll("#uiSwitch .uilab").forEach((b) => b.addEventListener("click", () => setUI(b.dataset.ui, b)));
+let savedUI = store.get("fg_ui", "liquid");
+if (!UI_MODES.includes(savedUI)) savedUI = "liquid";   // older "glass" value = liquid glass
+applyUI(savedUI);
+
+// ===== Custom colors (work inside any theme and any UI) =====
+const CP = { a: "cpA", b: "cpB", c: "cpC", bg: "cpBg" };
+function lumOf(hex) {
+  const n = parseInt(hex.slice(1), 16);
+  const [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255].map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; });
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+function applyCustom(c) {
+  const root = document.documentElement;
+  for (const k of Object.keys(CP)) { if (c[k]) root.style.setProperty(`--${k}`, c[k]); else root.style.removeProperty(`--${k}`); }
+  if (c.bg) root.dataset.cbg = lumOf(c.bg) < 0.4 ? "dark" : "light"; else delete root.dataset.cbg;
+}
+function syncPickers() {
+  const cs = getComputedStyle(document.documentElement);
+  for (const [k, id] of Object.entries(CP)) {
+    const v = (cs.getPropertyValue(`--${k}`) || "").trim();
+    if (/^#[0-9a-f]{6}$/i.test(v)) $(id).value = v.toLowerCase();
+  }
+}
+for (const [k, id] of Object.entries(CP)) {
+  $(id).addEventListener("input", () => {
+    const c = store.get("fg_colors", {}); c[k] = $(id).value; store.set("fg_colors", c); applyCustom(c);
+  });
+}
+$("colorReset").addEventListener("click", () => { store.set("fg_colors", {}); applyCustom({}); setTimeout(syncPickers, 30); });
+applyCustom(store.get("fg_colors", {}));
+setTimeout(syncPickers, 100);
