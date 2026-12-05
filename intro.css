@@ -1,0 +1,22 @@
+#intro{position:fixed;inset:0;z-index:9999;background:#0a0a0f;overflow:hidden;animation:iout .7s cubic-bezier(.7,0,.3,1) 6.4s forwards}
+#intro.quit{animation:iout .45s ease forwards!important}
+@keyframes iout{to{transform:translateY(-100%)}}
+#intro .ix{position:absolute;left:50%;top:50%;width:46px;height:46px;margin:-23px;animation:ixa 1.3s ease-in-out forwards}
+.ix i{position:absolute;left:0;top:19px;width:46px;height:8px;border-radius:4px;background:#ffd23d;box-shadow:0 0 18px #ffd23d}.ix i:first-child{transform:rotate(45deg)}.ix i:last-child{transform:rotate(-45deg)}
+@keyframes ixa{0%{transform:scale(0) rotate(-180deg)}40%{transform:scale(1.2) rotate(0)}70%{transform:scale(1) rotate(90deg)}100%{transform:scale(0) rotate(270deg);opacity:0}}
+.idots{position:absolute;inset:0;opacity:0;animation:idf 2.3s 1s forwards}
+@keyframes idf{0%{opacity:0}15%,80%{opacity:1}100%{opacity:0}}
+.iy{position:absolute;inset:0;background:#ffd23d;clip-path:circle(0 at 50% 50%);animation:iy .9s cubic-bezier(.6,0,.2,1) 3s forwards;display:flex;align-items:center;justify-content:center}
+@keyframes iy{to{clip-path:circle(150% at 50% 50%)}}
+.it{margin:0;font:800 clamp(3.2rem,15vw,10rem)/1 -apple-system,"SF Pro Display",Inter,system-ui,sans-serif;letter-spacing:-.05em;color:#111;position:relative;z-index:1}
+.it span{display:inline-block;opacity:0;filter:blur(14px);transform:translateY(20px);animation:il .6s cubic-bezier(.2,1.4,.3,1) forwards;animation-delay:calc(3.5s + var(--i)*.08s)}
+@keyframes il{to{opacity:1;filter:none;transform:none}}
+.ink{position:absolute;left:5%;top:30%;width:90%;height:40%;z-index:2;pointer-events:none}
+.ink path{fill:none;stroke:#111;stroke-width:16;stroke-linecap:round;stroke-dasharray:1300;stroke-dashoffset:1300;animation:ink 1.1s ease-in-out 4s forwards}.ink .b{stroke-width:26;animation-delay:4.6s}
+@keyframes ink{to{stroke-dashoffset:0}}
+.icard{position:absolute;z-index:3;left:50%;top:50%;width:min(34vw,150px);aspect-ratio:3/4;margin:calc(min(34vw,150px)*-.66) 0 0 calc(min(34vw,150px)*-.5);border-radius:22px;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;font-size:3rem;color:#fff;background:linear-gradient(145deg,#7c5cff,#ff6bd6 60%,#22d3ee);box-shadow:0 25px 60px rgba(0,0,0,.4),inset 0 2px 0 #fff8;transform:translateY(120vh) rotate(-10deg);animation:ic 1s cubic-bezier(.2,1.3,.3,1) 4.2s forwards}
+.icard small{font:700 .9rem system-ui}@keyframes ic{to{transform:translateY(0) rotate(5deg)}}
+.ib{position:absolute;left:-10%;right:-10%;bottom:0;height:120%;background:linear-gradient(160deg,#1e90ff,#6a4bff 60%,#ff6bd6);border-radius:50% 50% 0 0/14% 14% 0 0;transform:translateY(100%);animation:ib .9s cubic-bezier(.6,0,.2,1) 5.4s forwards;z-index:4}
+@keyframes ib{to{transform:translateY(0)}}
+.isk{position:absolute;right:16px;top:calc(14px + env(safe-area-inset-top));z-index:6;background:#fff3;border:1px solid #fff5;color:#fff;border-radius:99px;padding:8px 16px;cursor:pointer;font:600 .85rem system-ui;backdrop-filter:blur(10px)}
+@media(prefers-reduced-motion:reduce){#intro{display:none}}
