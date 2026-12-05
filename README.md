@@ -4,6 +4,8 @@ A study tracker that watches you through the phone camera and plays a sound when
 
 Built with plain HTML, CSS and JavaScript. Face, hand, body and phone detection run in the browser with MediaPipe, so your video never leaves your device.
 
+Website Link:- https://atulyaraj4358-cmd.github.io/Ftracker/
+
 A creation by **Atulya**. Instagram: https://www.instagram.com/the_atulya_04/
 
 ## Features
